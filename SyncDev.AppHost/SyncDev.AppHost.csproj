@@ -3,6 +3,7 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>SyncDev.AppHost</RootNamespace>
     <AssemblyName>SyncDev.AppHost</AssemblyName>
+    <UserSecretsId>9b2f8c4a-3d6e-41f0-a2d8-55b8a427f301</UserSecretsId>
     <!-- Visual Studio MSBuild (net472) ResolveAspireCliBundle can return empty paths when aspire CLI is not on PATH;
          fall back cleanly to the local Aspire CLI bundle if present. -->
     <DcpDir Condition="'$(DcpDir)' == '' and Exists('$(UserProfile)\.aspire\bundle\dcp\dcp.exe')">$(UserProfile)\.aspire\bundle\dcp</DcpDir>
