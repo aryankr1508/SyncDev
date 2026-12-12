@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import toast from 'react-hot-toast';
 import { getModeExperience } from '../session/modes';
+import { createReportShare, getScorecard, saveScorecard } from '../utils/productApi';
 import { createSessionReport } from '../utils/sessionReport';
 import {
     ModeIcon,
@@ -75,16 +77,40 @@ const TimelineTab = ({
     onRestore,
 }) => {
     const [selectedIndex, setSelectedIndex] = useState(-1);
+    const [playing, setPlaying] = useState(false);
+    const [filterType, setFilterType] = useState('all');
     const [title, setTitle] = useState('');
     const [note, setNote] = useState('');
+    const filteredEvents = useMemo(
+        () =>
+            filterType === 'all'
+                ? events
+                : events.filter((ev) => ev.type === filterType),
+        [events, filterType]
+    );
     const resolvedIndex =
-        events.length === 0
+        filteredEvents.length === 0
             ? -1
             : selectedIndex < 0
-              ? events.length - 1
-              : Math.min(selectedIndex, events.length - 1);
-    const selected = resolvedIndex >= 0 ? events[resolvedIndex] : null;
+              ? filteredEvents.length - 1
+              : Math.min(selectedIndex, filteredEvents.length - 1);
+    const selected = resolvedIndex >= 0 ? filteredEvents[resolvedIndex] : null;
     const canCheckpoint = currentRole !== 'observer';
+
+    useEffect(() => {
+        if (!playing || filteredEvents.length <= 1) return undefined;
+        const timer = window.setInterval(() => {
+            setSelectedIndex((current) => {
+                const start = current < 0 ? 0 : current;
+                if (start >= filteredEvents.length - 1) {
+                    setPlaying(false);
+                    return filteredEvents.length - 1;
+                }
+                return start + 1;
+            });
+        }, 900);
+        return () => window.clearInterval(timer);
+    }, [playing, filteredEvents.length]);
 
     const createCheckpoint = (event) => {
         event.preventDefault();
@@ -146,11 +172,25 @@ const TimelineTab = ({
                     <div className="flex items-center gap-1">
                         <button
                             type="button"
+                            disabled={filteredEvents.length <= 1}
+                            onClick={() => {
+                                if (!playing && (resolvedIndex < 0 || resolvedIndex >= filteredEvents.length - 1)) {
+                                    setSelectedIndex(0);
+                                }
+                                setPlaying((cur) => !cur);
+                            }}
+                            className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-bold disabled:opacity-35 dark:border-[#2b354f]"
+                            aria-label={playing ? 'Pause replay' : 'Play replay'}
+                        >
+                            {playing ? 'Pause' : 'Play'}
+                        </button>
+                        <button
+                            type="button"
                             disabled={resolvedIndex <= 0}
                             onClick={() =>
                                 setSelectedIndex((current) =>
                                     current < 0
-                                        ? Math.max(0, events.length - 2)
+                                        ? Math.max(0, filteredEvents.length - 2)
                                         : Math.max(0, current - 1)
                                 )
                             }
@@ -163,14 +203,14 @@ const TimelineTab = ({
                             type="button"
                             disabled={
                                 resolvedIndex < 0 ||
-                                resolvedIndex >= events.length - 1
+                                resolvedIndex >= filteredEvents.length - 1
                             }
                             onClick={() =>
                                 setSelectedIndex((current) =>
                                     Math.min(
-                                        events.length - 1,
+                                        filteredEvents.length - 1,
                                         (current < 0
-                                            ? events.length - 1
+                                            ? filteredEvents.length - 1
                                             : current) + 1
                                     )
                                 )
@@ -183,26 +223,50 @@ const TimelineTab = ({
                     </div>
                 </div>
 
-                {events.length > 0 ? (
+                {events.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-1">
+                        {['all', 'checkpoint', 'test-run', 'run', 'code'].map((type) => (
+                            <button
+                                key={type}
+                                type="button"
+                                onClick={() => {
+                                    setPlaying(false);
+                                    setFilterType(type);
+                                    setSelectedIndex(-1);
+                                }}
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-bold capitalize ${
+                                    filterType === type
+                                        ? 'mode-chip'
+                                        : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5'
+                                }`}
+                            >
+                                {type}
+                            </button>
+                        ))}
+                    </div>
+                )}
+
+                {filteredEvents.length > 0 ? (
                     <>
                         <input
                             type="range"
                             min="0"
-                            max={Math.max(0, events.length - 1)}
+                            max={Math.max(0, filteredEvents.length - 1)}
                             value={Math.max(0, resolvedIndex)}
-                            onChange={(event) =>
-                                setSelectedIndex(Number(event.target.value))
-                            }
+                            onChange={(event) => {
+                                setPlaying(false);
+                                setSelectedIndex(Number(event.target.value));
+                            }}
                             className="mb-3 w-full accent-[var(--mode-accent)]"
                             aria-label="Replay session timeline"
                         />
                         <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
-                            {events
+                            {filteredEvents
                                 .slice()
                                 .reverse()
                                 .map((event, reverseIndex) => {
                                     const index =
-                                        events.length - reverseIndex - 1;
+                                        filteredEvents.length - reverseIndex - 1;
                                     return (
                                         <button
                                             key={event.id}
@@ -550,6 +614,8 @@ const SettingsTab = ({
 
 const ReportTab = ({
     roomId,
+    hostKey = '',
+    currentRole,
     session,
     clients,
     experience,
@@ -559,9 +625,163 @@ const ReportTab = ({
         () => createSessionReport({ roomId, session, clients }),
         [clients, roomId, session]
     );
+    const isHost = currentRole === 'host';
+    const [scorecard, setScorecard] = useState({
+        recommendation: 'yes',
+        correctnessScore: 4,
+        problemSolvingScore: 4,
+        communicationScore: 4,
+        codeQualityScore: 4,
+        summary: '',
+        signedOff: false,
+    });
+    const [shareUrl, setShareUrl] = useState('');
+    const [savingScorecard, setSavingScorecard] = useState(false);
+
+    useEffect(() => {
+        if (!isHost || !roomId) return undefined;
+        let cancelled = false;
+        getScorecard(roomId, hostKey)
+            .then((data) => {
+                if (!cancelled && data?.scorecard) {
+                    setScorecard((cur) => ({ ...cur, ...data.scorecard }));
+                }
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [isHost, roomId, hostKey]);
+
+    const submitScorecard = async (signedOff) => {
+        setSavingScorecard(true);
+        try {
+            const data = await saveScorecard(roomId, {
+                hostKey,
+                recommendation: scorecard.recommendation,
+                correctnessScore: Number(scorecard.correctnessScore),
+                problemSolvingScore: Number(scorecard.problemSolvingScore),
+                communicationScore: Number(scorecard.communicationScore),
+                codeQualityScore: Number(scorecard.codeQualityScore),
+                summary: scorecard.summary,
+                signedOff,
+            });
+            setScorecard((cur) => ({ ...cur, ...(data.scorecard || {}), signedOff }));
+            toast.success(signedOff ? 'Scorecard signed off' : 'Scorecard draft saved');
+        } catch (error) {
+            toast.error(error.message);
+        } finally {
+            setSavingScorecard(false);
+        }
+    };
+
+    const generateShare = async () => {
+        try {
+            const data = await createReportShare(roomId, { hostKey, ttlHours: 72 });
+            setShareUrl(data.shareUrl || '');
+            toast.success('Signed share link created');
+        } catch (error) {
+            toast.error(error.message);
+        }
+    };
 
     return (
         <div className="space-y-4">
+            {isHost && (
+                <section className="rounded-xl border border-slate-200 p-3 dark:border-[#29344e]">
+                    <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-bold text-slate-800 dark:text-white">
+                            Host Evaluation Scorecard
+                        </h3>
+                        {scorecard.signedOff && (
+                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-sync">
+                                Signed Off
+                            </span>
+                        )}
+                    </div>
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                        {[
+                            ['correctnessScore', 'Correctness'],
+                            ['problemSolvingScore', 'Problem Solving'],
+                            ['communicationScore', 'Communication'],
+                            ['codeQualityScore', 'Code Quality'],
+                        ].map(([field, label]) => (
+                            <label key={field} className="text-[10px] font-semibold text-slate-500">
+                                {label} (1-5)
+                                <input
+                                    type="number"
+                                    min={1}
+                                    max={5}
+                                    value={scorecard[field]}
+                                    onChange={(e) =>
+                                        setScorecard((cur) => ({
+                                            ...cur,
+                                            [field]: Number(e.target.value),
+                                        }))
+                                    }
+                                    className={`${inputClass} mt-1`}
+                                />
+                            </label>
+                        ))}
+                    </div>
+                    <label className="mt-2 block text-[10px] font-semibold text-slate-500">
+                        Recommendation
+                        <select
+                            value={scorecard.recommendation}
+                            onChange={(e) =>
+                                setScorecard((cur) => ({
+                                    ...cur,
+                                    recommendation: e.target.value,
+                                }))
+                            }
+                            className={`${inputClass} mt-1`}
+                        >
+                            <option value="strong-yes">Strong Yes</option>
+                            <option value="yes">Yes</option>
+                            <option value="mixed">Mixed</option>
+                            <option value="no">No</option>
+                        </select>
+                    </label>
+                    <textarea
+                        rows={3}
+                        placeholder="Rubric notes and observed evidence..."
+                        value={scorecard.summary}
+                        onChange={(e) =>
+                            setScorecard((cur) => ({ ...cur, summary: e.target.value }))
+                        }
+                        className={`${inputClass} mt-2 resize-none`}
+                    />
+                    <div className="mt-2 flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            disabled={savingScorecard}
+                            onClick={() => submitScorecard(true)}
+                            className="flex-1 rounded-lg bg-sync px-3 py-1.5 text-[10px] font-extrabold text-[#062015] disabled:opacity-50"
+                        >
+                            Sign Off Scorecard
+                        </button>
+                        <button
+                            type="button"
+                            onClick={generateShare}
+                            className="rounded-lg border border-sync/50 px-3 py-1.5 text-[10px] font-bold text-sync hover:bg-sync/10"
+                        >
+                            Share HTML/PDF Report
+                        </button>
+                    </div>
+                    {shareUrl && (
+                        <div className="mt-2 rounded-lg bg-slate-100 p-2 text-[10px] dark:bg-[#080e20]">
+                            <a
+                                href={shareUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="block truncate font-mono font-semibold text-sync underline"
+                            >
+                                {shareUrl}
+                            </a>
+                        </div>
+                    )}
+                </section>
+            )}
             <section className="rounded-xl border border-slate-200 p-3 dark:border-[#29344e]">
                 <div className="flex items-center justify-between gap-3">
                     <div>
@@ -594,6 +814,7 @@ const SessionLabPanel = ({
     onTabChange,
     onClose,
     roomId,
+    hostKey = '',
     session,
     clients,
     currentRole,
@@ -740,6 +961,8 @@ const SessionLabPanel = ({
                 {activeTab === 'report' && (
                     <ReportTab
                         roomId={roomId}
+                        hostKey={hostKey}
+                        currentRole={currentRole}
                         session={session}
                         clients={clients}
                         experience={experience}

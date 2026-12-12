@@ -1,7 +1,11 @@
 using System.Net;
+using System.Security.Claims;
 using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using SyncDev.Contracts.Execution.V1;
 using SyncDev.Gateway.Consumers;
 using SyncDev.Gateway.Controllers;
@@ -112,12 +116,85 @@ builder.Services.AddRateLimiter(options =>
     });
 });
 
+builder.Services.AddScoped<ITenantAccessor, ScopedTenantAccessor>();
+builder.Services.AddScoped<WorkspaceContextService>();
 builder.Services.AddSingleton<RoomConnectionTracker>();
 builder.Services.AddScoped<RoomSyncService>();
 builder.Services.AddScoped<IIntegrationEventConsumer, ExecutionResultsConsumer>();
 builder.Services.AddHostedService<OutboxRelayHostedService>();
 builder.Services.AddHostedService<RoomRetentionHostedService>();
 
+var oidcAuthority = builder.Configuration["Auth:Oidc:Authority"];
+var oidcClientId = builder.Configuration["Auth:Oidc:ClientId"];
+var authBuilder = builder.Services.AddAuthentication(options =>
+{
+    options.DefaultScheme = CookieAuthenticationDefaults.AuthenticationScheme;
+    options.DefaultChallengeScheme = !string.IsNullOrWhiteSpace(oidcAuthority) && !string.IsNullOrWhiteSpace(oidcClientId)
+        ? OpenIdConnectDefaults.AuthenticationScheme
+        : CookieAuthenticationDefaults.AuthenticationScheme;
+});
+
+authBuilder.AddCookie(options =>
+{
+    options.Cookie.Name = "SyncDev.Auth";
+    options.Cookie.HttpOnly = true;
+    options.Cookie.SameSite = SameSiteMode.Lax;
+    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    options.SlidingExpiration = true;
+    options.ExpireTimeSpan = TimeSpan.FromDays(7);
+    options.Events = new CookieAuthenticationEvents
+    {
+        OnRedirectToLogin = ctx =>
+        {
+            if (ctx.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                return Task.CompletedTask;
+            }
+
+            ctx.Response.Redirect(ctx.RedirectUri);
+            return Task.CompletedTask;
+        },
+        OnRedirectToAccessDenied = ctx =>
+        {
+            ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return Task.CompletedTask;
+        },
+    };
+});
+
+if (!string.IsNullOrWhiteSpace(oidcAuthority) && !string.IsNullOrWhiteSpace(oidcClientId))
+{
+    authBuilder.AddOpenIdConnect(OpenIdConnectDefaults.AuthenticationScheme, options =>
+    {
+        options.Authority = oidcAuthority;
+        options.ClientId = oidcClientId;
+        options.ClientSecret = builder.Configuration["Auth:Oidc:ClientSecret"];
+        options.ResponseType = OpenIdConnectResponseType.Code;
+        options.SaveTokens = false;
+        options.GetClaimsFromUserInfoEndpoint = true;
+        options.Scope.Add("openid");
+        options.Scope.Add("profile");
+        options.Scope.Add("email");
+        options.Events = new OpenIdConnectEvents
+        {
+            OnTokenValidated = async ctx =>
+            {
+                var svc = ctx.HttpContext.RequestServices.GetRequiredService<WorkspaceContextService>();
+                var email = ctx.Principal?.FindFirstValue(ClaimTypes.Email)
+                    ?? ctx.Principal?.FindFirstValue("preferred_username")
+                    ?? $"oidc-{Guid.NewGuid():N}@users.syncdev.local";
+                var name = ctx.Principal?.FindFirstValue(ClaimTypes.Name) ?? email.Split('@')[0];
+                var subject = ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier) ?? email;
+                var user = await svc.UpsertUserAndWorkspaceAsync(email, name, "oidc", subject, ctx.HttpContext.RequestAborted);
+                var identity = (ClaimsIdentity)ctx.Principal!.Identity!;
+                identity.AddClaim(new Claim(WorkspaceContextService.SyncDevUserIdClaim, user.UserId.ToString()));
+            },
+        };
+    });
+}
+
+builder.Services.AddAuthorization();
 builder.Services.AddControllersWithViews();
 builder.Services.AddProblemDetails();
 builder.Services.AddSignalR();
@@ -162,6 +239,8 @@ app.UseStaticFiles();
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseExceptionHandler();
 app.UseRateLimiter();
+app.UseAuthentication();
+app.UseAuthorization();
 
 if (app.Environment.IsDevelopment())
 {

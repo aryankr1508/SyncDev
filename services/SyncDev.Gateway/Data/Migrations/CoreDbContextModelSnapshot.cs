@@ -89,6 +89,232 @@ namespace SyncDev.Gateway.Data.Migrations
                     b.ToTable("outbox_messages", "core");
                 });
 
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ProblemEntity", b =>
+                {
+                    b.Property<Guid>("ProblemId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("problem_id");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<string>("DefaultLanguage")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("javascript")
+                        .HasColumnName("default_language");
+
+                    b.Property<string>("DescriptionMd")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(100000)
+                        .HasColumnType("character varying(100000)")
+                        .HasDefaultValue("")
+                        .HasColumnName("description_md");
+
+                    b.Property<string>("Difficulty")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("medium")
+                        .HasColumnName("difficulty");
+
+                    b.Property<string>("Mode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("interview")
+                        .HasColumnName("mode");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("slug");
+
+                    b.Property<string>("StarterCode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(500000)
+                        .HasColumnType("character varying(500000)")
+                        .HasDefaultValue("")
+                        .HasColumnName("starter_code");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)")
+                        .HasColumnName("title");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("ProblemId")
+                        .HasName("pk_problems");
+
+                    b.HasIndex("WorkspaceId", "Slug")
+                        .IsUnique()
+                        .HasDatabaseName("problems_workspace_slug_uidx");
+
+                    b.ToTable("problems", "core", t =>
+                        {
+                            t.HasCheckConstraint("ck_problems_difficulty", "difficulty IN ('easy', 'medium', 'hard')");
+
+                            t.HasCheckConstraint("ck_problems_mode", "mode IN ('interview', 'training', 'debugging')");
+                        });
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ProblemFileEntity", b =>
+                {
+                    b.Property<Guid>("ProblemFileId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("problem_file_id");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(500000)
+                        .HasColumnType("character varying(500000)")
+                        .HasDefaultValue("")
+                        .HasColumnName("content");
+
+                    b.Property<bool>("IsReadonly")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_readonly");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)")
+                        .HasColumnName("path");
+
+                    b.Property<Guid>("ProblemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("problem_id");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("sort_order");
+
+                    b.HasKey("ProblemFileId")
+                        .HasName("pk_problem_files");
+
+                    b.HasIndex("ProblemId")
+                        .HasDatabaseName("ix_problem_files_problem_id");
+
+                    b.ToTable("problem_files", "core");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ProblemTestEntity", b =>
+                {
+                    b.Property<Guid>("ProblemTestId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("problem_test_id");
+
+                    b.Property<string>("ExpectedOutput")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50000)
+                        .HasColumnType("character varying(50000)")
+                        .HasDefaultValue("")
+                        .HasColumnName("expected_output");
+
+                    b.Property<bool>("IsHidden")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_hidden");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("label");
+
+                    b.Property<Guid>("ProblemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("problem_id");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("sort_order");
+
+                    b.Property<string>("Stdin")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20000)
+                        .HasColumnType("character varying(20000)")
+                        .HasDefaultValue("")
+                        .HasColumnName("stdin");
+
+                    b.HasKey("ProblemTestId")
+                        .HasName("pk_problem_tests");
+
+                    b.HasIndex("ProblemId")
+                        .HasDatabaseName("ix_problem_tests_problem_id");
+
+                    b.ToTable("problem_tests", "core");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ReportShareEntity", b =>
+                {
+                    b.Property<Guid>("ShareId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("share_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<bool>("IncludeHiddenSummary")
+                        .HasColumnType("boolean")
+                        .HasColumnName("include_hidden_summary");
+
+                    b.Property<string>("RoomId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("room_id");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("token_hash");
+
+                    b.HasKey("ShareId")
+                        .HasName("pk_report_shares");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique()
+                        .HasDatabaseName("report_shares_token_hash_uidx");
+
+                    b.HasIndex("RoomId", "ExpiresAt")
+                        .HasDatabaseName("report_shares_room_expires_idx");
+
+                    b.ToTable("report_shares", "core");
+                });
+
             modelBuilder.Entity("SyncDev.Gateway.Data.Entities.RoomClientEntity", b =>
                 {
                     b.Property<string>("RoomId")
@@ -174,6 +400,10 @@ namespace SyncDev.Gateway.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<Guid?>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
                     b.Property<string>("EditPolicy")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -210,6 +440,10 @@ namespace SyncDev.Gateway.Data.Migrations
                         .HasDefaultValue("interview")
                         .HasColumnName("mode");
 
+                    b.Property<Guid?>("ProblemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("problem_id");
+
                     b.Property<string>("Revision")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -222,11 +456,21 @@ namespace SyncDev.Gateway.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
+                    b.Property<Guid?>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
                     b.HasKey("RoomId")
                         .HasName("pk_syncdev_rooms");
 
                     b.HasIndex("ExpiresAt")
                         .HasDatabaseName("syncdev_rooms_expires_at_idx");
+
+                    b.HasIndex("ProblemId")
+                        .HasDatabaseName("syncdev_rooms_problem_id_idx");
+
+                    b.HasIndex("WorkspaceId")
+                        .HasDatabaseName("syncdev_rooms_workspace_id_idx");
 
                     b.ToTable("syncdev_rooms", "core", t =>
                         {
@@ -368,6 +612,281 @@ namespace SyncDev.Gateway.Data.Migrations
                     b.ToTable("syncdev_room_tests", "core");
                 });
 
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ScorecardEntity", b =>
+                {
+                    b.Property<Guid>("ScorecardId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("scorecard_id");
+
+                    b.Property<string>("AuthorName")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasDefaultValue("")
+                        .HasColumnName("author_name");
+
+                    b.Property<Guid?>("AuthorUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("author_user_id");
+
+                    b.Property<string>("CitedEventIdsJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("cited_event_ids")
+                        .HasDefaultValueSql("'[]'::jsonb");
+
+                    b.Property<int>("CodeQualityScore")
+                        .HasColumnType("integer")
+                        .HasColumnName("code_quality_score");
+
+                    b.Property<int>("CommunicationScore")
+                        .HasColumnType("integer")
+                        .HasColumnName("communication_score");
+
+                    b.Property<int>("CorrectnessScore")
+                        .HasColumnType("integer")
+                        .HasColumnName("correctness_score");
+
+                    b.Property<int>("ProblemSolvingScore")
+                        .HasColumnType("integer")
+                        .HasColumnName("problem_solving_score");
+
+                    b.Property<string>("Recommendation")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasDefaultValue("yes")
+                        .HasColumnName("recommendation");
+
+                    b.Property<string>("RoomId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("room_id");
+
+                    b.Property<bool>("SignedOff")
+                        .HasColumnType("boolean")
+                        .HasColumnName("signed_off");
+
+                    b.Property<DateTimeOffset?>("SignedOffAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("signed_off_at");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20000)
+                        .HasColumnType("character varying(20000)")
+                        .HasDefaultValue("")
+                        .HasColumnName("summary");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid?>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("ScorecardId")
+                        .HasName("pk_scorecards");
+
+                    b.HasIndex("RoomId")
+                        .IsUnique()
+                        .HasDatabaseName("scorecards_room_id_uidx");
+
+                    b.ToTable("scorecards", "core", t =>
+                        {
+                            t.HasCheckConstraint("ck_scorecards_recommendation", "recommendation IN ('strong-yes', 'yes', 'mixed', 'no')");
+                        });
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.UserEntity", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("display_name");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasColumnName("email");
+
+                    b.Property<string>("Provider")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("dev")
+                        .HasColumnName("provider");
+
+                    b.Property<string>("ProviderSubject")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(256)
+                        .HasColumnType("character varying(256)")
+                        .HasDefaultValue("")
+                        .HasColumnName("provider_subject");
+
+                    b.HasKey("UserId")
+                        .HasName("pk_users");
+
+                    b.HasIndex("Email")
+                        .IsUnique()
+                        .HasDatabaseName("users_email_uidx");
+
+                    b.HasIndex("Provider", "ProviderSubject")
+                        .HasDatabaseName("users_provider_subject_idx");
+
+                    b.ToTable("users", "core");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.WorkspaceEntity", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("name");
+
+                    b.Property<Guid>("OwnerUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<string>("Plan")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasDefaultValue("free")
+                        .HasColumnName("plan");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("slug");
+
+                    b.HasKey("WorkspaceId")
+                        .HasName("pk_workspaces");
+
+                    b.HasIndex("Slug")
+                        .IsUnique()
+                        .HasDatabaseName("workspaces_slug_uidx");
+
+                    b.ToTable("workspaces", "core", t =>
+                        {
+                            t.HasCheckConstraint("ck_workspaces_plan", "plan IN ('free', 'pro', 'team', 'enterprise', 'platform')");
+                        });
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.WorkspaceMemberEntity", b =>
+                {
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.Property<DateTimeOffset>("JoinedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("joined_at");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
+                        .HasDefaultValue("member")
+                        .HasColumnName("role");
+
+                    b.HasKey("WorkspaceId", "UserId")
+                        .HasName("pk_workspace_members");
+
+                    b.HasIndex("UserId")
+                        .HasDatabaseName("ix_workspace_members_user_id");
+
+                    b.ToTable("workspace_members", "core", t =>
+                        {
+                            t.HasCheckConstraint("ck_workspace_members_role", "role IN ('owner', 'admin', 'member', 'interviewer', 'viewer')");
+                        });
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ProblemEntity", b =>
+                {
+                    b.HasOne("SyncDev.Gateway.Data.Entities.WorkspaceEntity", "Workspace")
+                        .WithMany("Problems")
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_problems_workspaces_workspace_id");
+
+                    b.Navigation("Workspace");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ProblemFileEntity", b =>
+                {
+                    b.HasOne("SyncDev.Gateway.Data.Entities.ProblemEntity", "Problem")
+                        .WithMany("Files")
+                        .HasForeignKey("ProblemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_problem_files_problems_problem_id");
+
+                    b.Navigation("Problem");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ProblemTestEntity", b =>
+                {
+                    b.HasOne("SyncDev.Gateway.Data.Entities.ProblemEntity", "Problem")
+                        .WithMany("Tests")
+                        .HasForeignKey("ProblemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_problem_tests_problems_problem_id");
+
+                    b.Navigation("Problem");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ReportShareEntity", b =>
+                {
+                    b.HasOne("SyncDev.Gateway.Data.Entities.RoomEntity", "Room")
+                        .WithMany("ReportShares")
+                        .HasForeignKey("RoomId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_report_shares_syncdev_rooms_room_id");
+
+                    b.Navigation("Room");
+                });
+
             modelBuilder.Entity("SyncDev.Gateway.Data.Entities.RoomClientEntity", b =>
                 {
                     b.HasOne("SyncDev.Gateway.Data.Entities.RoomEntity", "Room")
@@ -404,13 +923,69 @@ namespace SyncDev.Gateway.Data.Migrations
                     b.Navigation("Room");
                 });
 
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ScorecardEntity", b =>
+                {
+                    b.HasOne("SyncDev.Gateway.Data.Entities.RoomEntity", "Room")
+                        .WithOne("Scorecard")
+                        .HasForeignKey("SyncDev.Gateway.Data.Entities.ScorecardEntity", "RoomId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_scorecards_syncdev_rooms_room_id");
+
+                    b.Navigation("Room");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.WorkspaceMemberEntity", b =>
+                {
+                    b.HasOne("SyncDev.Gateway.Data.Entities.UserEntity", "User")
+                        .WithMany("Memberships")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_workspace_members_users_user_id");
+
+                    b.HasOne("SyncDev.Gateway.Data.Entities.WorkspaceEntity", "Workspace")
+                        .WithMany("Members")
+                        .HasForeignKey("WorkspaceId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_workspace_members_workspaces_workspace_id");
+
+                    b.Navigation("User");
+
+                    b.Navigation("Workspace");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.ProblemEntity", b =>
+                {
+                    b.Navigation("Files");
+
+                    b.Navigation("Tests");
+                });
+
             modelBuilder.Entity("SyncDev.Gateway.Data.Entities.RoomEntity", b =>
                 {
                     b.Navigation("Clients");
 
                     b.Navigation("Events");
 
+                    b.Navigation("ReportShares");
+
+                    b.Navigation("Scorecard");
+
                     b.Navigation("Tests");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.UserEntity", b =>
+                {
+                    b.Navigation("Memberships");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.WorkspaceEntity", b =>
+                {
+                    b.Navigation("Members");
+
+                    b.Navigation("Problems");
                 });
 #pragma warning restore 612, 618
         }

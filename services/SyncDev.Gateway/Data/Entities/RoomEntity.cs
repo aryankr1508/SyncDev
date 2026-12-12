@@ -3,6 +3,9 @@ namespace SyncDev.Gateway.Data.Entities;
 public sealed class RoomEntity
 {
     public required string RoomId { get; set; }
+    public Guid? WorkspaceId { get; set; }
+    public Guid? ProblemId { get; set; }
+    public Guid? CreatedByUserId { get; set; }
     public string Code { get; set; } = string.Empty;
     public string Revision { get; set; } = string.Empty;
     public string AuthorId { get; set; } = string.Empty;
@@ -18,4 +21,6 @@ public sealed class RoomEntity
     public ICollection<RoomClientEntity> Clients { get; } = [];
     public ICollection<RoomEventEntity> Events { get; } = [];
     public ICollection<RoomTestEntity> Tests { get; } = [];
+    public ScorecardEntity? Scorecard { get; set; }
+    public ICollection<ReportShareEntity> ReportShares { get; } = [];
 }

@@ -3,6 +3,7 @@ import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router-dom';
 import BrandLogo from '../components/ui/BrandLogo';
 import ThemeToggle from '../components/ui/ThemeToggle';
+import WorkspaceHubBar from '../components/WorkspaceHubBar';
 import {
     ArrowRightIcon,
     CopyIcon,
@@ -86,6 +87,18 @@ const Home = () => {
         });
     };
 
+    const launchWorkspaceRoom = (room) => {
+        const session = {
+            username: room.username,
+            clientToken: room.clientToken,
+            hostKey: room.hostKey,
+            createRoom: false,
+            mode: room.mode,
+        };
+        rememberRoomSession(room.roomId, session);
+        navigate(`/editor/${room.roomId}`, { state: { roomSession: session } });
+    };
+
     return (
         <main
             style={getModeThemeStyle(selectedMode)}
@@ -97,6 +110,7 @@ const Home = () => {
             <div className="pointer-events-none absolute left-[11%] top-[11%] h-1 w-1 rounded-full bg-white shadow-[0_0_12px_3px_rgba(115,246,255,0.8)]" />
             <div className="pointer-events-none absolute right-[13%] top-[18%] h-0.5 w-0.5 rounded-full bg-sync shadow-[0_0_10px_2px_rgba(74,237,136,0.7)]" />
 
+            <WorkspaceHubBar onLaunchRoom={launchWorkspaceRoom} />
             <ThemeToggle className="fixed right-4 top-4 z-50 sm:right-6 sm:top-6" />
 
             <section className="relative w-full max-w-[500px] motion-safe:animate-rise-in">

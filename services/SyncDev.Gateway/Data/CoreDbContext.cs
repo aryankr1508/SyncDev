@@ -7,10 +7,12 @@ namespace SyncDev.Gateway.Data;
 public sealed class CoreDbContext : DbContext
 {
     public const string SchemaName = "core";
+    private readonly ITenantAccessor? _tenantAccessor;
 
-    public CoreDbContext(DbContextOptions<CoreDbContext> options)
+    public CoreDbContext(DbContextOptions<CoreDbContext> options, ITenantAccessor? tenantAccessor = null)
         : base(options)
     {
+        _tenantAccessor = tenantAccessor;
     }
 
     public DbSet<RoomEntity> Rooms => Set<RoomEntity>();
@@ -18,6 +20,14 @@ public sealed class CoreDbContext : DbContext
     public DbSet<RoomEventEntity> RoomEvents => Set<RoomEventEntity>();
     public DbSet<RoomTestEntity> RoomTests => Set<RoomTestEntity>();
     public DbSet<OutboxMessageEntity> OutboxMessages => Set<OutboxMessageEntity>();
+    public DbSet<UserEntity> Users => Set<UserEntity>();
+    public DbSet<WorkspaceEntity> Workspaces => Set<WorkspaceEntity>();
+    public DbSet<WorkspaceMemberEntity> WorkspaceMembers => Set<WorkspaceMemberEntity>();
+    public DbSet<ProblemEntity> Problems => Set<ProblemEntity>();
+    public DbSet<ProblemFileEntity> ProblemFiles => Set<ProblemFileEntity>();
+    public DbSet<ProblemTestEntity> ProblemTests => Set<ProblemTestEntity>();
+    public DbSet<ScorecardEntity> Scorecards => Set<ScorecardEntity>();
+    public DbSet<ReportShareEntity> ReportShares => Set<ReportShareEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -50,6 +60,8 @@ public sealed class CoreDbContext : DbContext
             entity.Property(x => x.AiPolicy).HasMaxLength(20).HasDefaultValue("hints-only");
             entity.Property(x => x.Language).HasMaxLength(40).HasDefaultValue("javascript");
             entity.HasIndex(x => x.ExpiresAt).HasDatabaseName("syncdev_rooms_expires_at_idx");
+            entity.HasIndex(x => x.WorkspaceId).HasDatabaseName("syncdev_rooms_workspace_id_idx");
+            entity.HasIndex(x => x.ProblemId).HasDatabaseName("syncdev_rooms_problem_id_idx");
         });
 
         modelBuilder.Entity<RoomClientEntity>(entity =>
@@ -146,6 +158,167 @@ public sealed class CoreDbContext : DbContext
             entity.Property(x => x.LastError).HasMaxLength(2000);
             entity.HasIndex(x => new { x.ProcessedAtUtc, x.CreatedAtUtc })
                 .HasDatabaseName("outbox_messages_unprocessed_idx");
+        });
+
+        modelBuilder.Entity<UserEntity>(entity =>
+        {
+            entity.ToTable("users");
+            entity.HasKey(x => x.UserId);
+            entity.Property(x => x.Email).HasMaxLength(256);
+            entity.Property(x => x.DisplayName).HasMaxLength(64);
+            entity.Property(x => x.Provider).HasMaxLength(32).HasDefaultValue("dev");
+            entity.Property(x => x.ProviderSubject).HasMaxLength(256).HasDefaultValue(string.Empty);
+            entity.HasIndex(x => x.Email).IsUnique().HasDatabaseName("users_email_uidx");
+            entity.HasIndex(x => new { x.Provider, x.ProviderSubject }).HasDatabaseName("users_provider_subject_idx");
+        });
+
+        modelBuilder.Entity<WorkspaceEntity>(entity =>
+        {
+            entity.ToTable("workspaces", table =>
+            {
+                if (isNpgsql)
+                {
+                    table.HasCheckConstraint("ck_workspaces_plan", "plan IN ('free', 'pro', 'team', 'enterprise', 'platform')");
+                }
+            });
+            entity.HasKey(x => x.WorkspaceId);
+            entity.Property(x => x.Slug).HasMaxLength(80);
+            entity.Property(x => x.Name).HasMaxLength(120);
+            entity.Property(x => x.Plan).HasMaxLength(24).HasDefaultValue("free");
+            entity.HasIndex(x => x.Slug).IsUnique().HasDatabaseName("workspaces_slug_uidx");
+        });
+
+        modelBuilder.Entity<WorkspaceMemberEntity>(entity =>
+        {
+            entity.ToTable("workspace_members", table =>
+            {
+                if (isNpgsql)
+                {
+                    table.HasCheckConstraint(
+                        "ck_workspace_members_role",
+                        "role IN ('owner', 'admin', 'member', 'interviewer', 'viewer')");
+                }
+            });
+            entity.HasKey(x => new { x.WorkspaceId, x.UserId });
+            entity.Property(x => x.Role).HasMaxLength(24).HasDefaultValue("member");
+            entity.HasOne(x => x.Workspace)
+                .WithMany(w => w.Members)
+                .HasForeignKey(x => x.WorkspaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(x => x.User)
+                .WithMany(u => u.Memberships)
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ProblemEntity>(entity =>
+        {
+            entity.ToTable("problems", table =>
+            {
+                if (isNpgsql)
+                {
+                    table.HasCheckConstraint("ck_problems_mode", "mode IN ('interview', 'training', 'debugging')");
+                    table.HasCheckConstraint("ck_problems_difficulty", "difficulty IN ('easy', 'medium', 'hard')");
+                }
+            });
+            entity.HasKey(x => x.ProblemId);
+            entity.Property(x => x.Slug).HasMaxLength(120);
+            entity.Property(x => x.Title).HasMaxLength(160);
+            entity.Property(x => x.DescriptionMd).HasMaxLength(100_000).HasDefaultValue(string.Empty);
+            entity.Property(x => x.Mode).HasMaxLength(20).HasDefaultValue("interview");
+            entity.Property(x => x.DefaultLanguage).HasMaxLength(40).HasDefaultValue("javascript");
+            entity.Property(x => x.Difficulty).HasMaxLength(16).HasDefaultValue("medium");
+            entity.Property(x => x.StarterCode).HasMaxLength(SessionLimits.CodeMaxLength).HasDefaultValue(string.Empty);
+            entity.HasIndex(x => new { x.WorkspaceId, x.Slug }).IsUnique().HasDatabaseName("problems_workspace_slug_uidx");
+            entity.HasOne(x => x.Workspace)
+                .WithMany(w => w.Problems)
+                .HasForeignKey(x => x.WorkspaceId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(p =>
+                _tenantAccessor == null
+                || _tenantAccessor.CurrentWorkspaceId == null
+                || p.WorkspaceId == _tenantAccessor.CurrentWorkspaceId);
+        });
+
+        modelBuilder.Entity<ProblemFileEntity>(entity =>
+        {
+            entity.ToTable("problem_files");
+            entity.HasKey(x => x.ProblemFileId);
+            entity.Property(x => x.Path).HasMaxLength(260);
+            entity.Property(x => x.Content).HasMaxLength(SessionLimits.CodeMaxLength).HasDefaultValue(string.Empty);
+            entity.HasOne(x => x.Problem)
+                .WithMany(p => p.Files)
+                .HasForeignKey(x => x.ProblemId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(f =>
+                _tenantAccessor == null
+                || _tenantAccessor.CurrentWorkspaceId == null
+                || f.Problem.WorkspaceId == _tenantAccessor.CurrentWorkspaceId);
+        });
+
+        modelBuilder.Entity<ProblemTestEntity>(entity =>
+        {
+            entity.ToTable("problem_tests");
+            entity.HasKey(x => x.ProblemTestId);
+            entity.Property(x => x.Label).HasMaxLength(SessionLimits.TestLabelMaxLength);
+            entity.Property(x => x.Stdin).HasMaxLength(SessionLimits.TestStdinMaxLength).HasDefaultValue(string.Empty);
+            entity.Property(x => x.ExpectedOutput).HasMaxLength(SessionLimits.TestExpectedOutputMaxLength).HasDefaultValue(string.Empty);
+            entity.HasOne(x => x.Problem)
+                .WithMany(p => p.Tests)
+                .HasForeignKey(x => x.ProblemId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasQueryFilter(t =>
+                _tenantAccessor == null
+                || _tenantAccessor.CurrentWorkspaceId == null
+                || t.Problem.WorkspaceId == _tenantAccessor.CurrentWorkspaceId);
+        });
+
+        modelBuilder.Entity<ScorecardEntity>(entity =>
+        {
+            entity.ToTable("scorecards", table =>
+            {
+                if (isNpgsql)
+                {
+                    table.HasCheckConstraint(
+                        "ck_scorecards_recommendation",
+                        "recommendation IN ('strong-yes', 'yes', 'mixed', 'no')");
+                }
+            });
+            entity.HasKey(x => x.ScorecardId);
+            entity.Property(x => x.RoomId).HasMaxLength(SessionLimits.RoomIdMaxLength);
+            entity.Property(x => x.AuthorName).HasMaxLength(64).HasDefaultValue(string.Empty);
+            entity.Property(x => x.Recommendation).HasMaxLength(24).HasDefaultValue("yes");
+            entity.Property(x => x.Summary).HasMaxLength(20_000).HasDefaultValue(string.Empty);
+
+            var citedProp = entity.Property(x => x.CitedEventIdsJson).HasColumnName("cited_event_ids");
+            if (isNpgsql)
+            {
+                citedProp.HasColumnType("jsonb").HasDefaultValueSql("'[]'::jsonb");
+            }
+            else
+            {
+                citedProp.HasDefaultValue("[]");
+            }
+
+            entity.HasIndex(x => x.RoomId).IsUnique().HasDatabaseName("scorecards_room_id_uidx");
+            entity.HasOne(x => x.Room)
+                .WithOne(r => r.Scorecard)
+                .HasForeignKey<ScorecardEntity>(x => x.RoomId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<ReportShareEntity>(entity =>
+        {
+            entity.ToTable("report_shares");
+            entity.HasKey(x => x.ShareId);
+            entity.Property(x => x.RoomId).HasMaxLength(SessionLimits.RoomIdMaxLength);
+            entity.Property(x => x.TokenHash).HasMaxLength(128);
+            entity.HasIndex(x => x.TokenHash).IsUnique().HasDatabaseName("report_shares_token_hash_uidx");
+            entity.HasIndex(x => new { x.RoomId, x.ExpiresAt }).HasDatabaseName("report_shares_room_expires_idx");
+            entity.HasOne(x => x.Room)
+                .WithMany(r => r.ReportShares)
+                .HasForeignKey(x => x.RoomId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 }

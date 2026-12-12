@@ -1,0 +1,177 @@
+@model SyncDev.Gateway.Controllers.ReportsController.RoomReportViewModel
+@{
+    Layout = null;
+}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SyncDev Session Report — @Model.RoomId</title>
+    <style>
+        :root {
+            color-scheme: light;
+            --bg: #f4f7fa;
+            --card: #ffffff;
+            --text: #0f172a;
+            --muted: #475569;
+            --border: #dbe3ed;
+            --accent: #0f9d6e;
+        }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 32px 20px;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.5;
+        }
+        .sheet {
+            max-width: 960px;
+            margin: 0 auto;
+            background: var(--card);
+            border: 1px solid var(--border);
+            border-radius: 14px;
+            padding: 28px 32px;
+        }
+        header {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 16px;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 18px;
+        }
+        h1 { margin: 0 0 4px; font-size: 22px; }
+        h2 { margin: 24px 0 10px; font-size: 16px; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+        .meta { font-size: 13px; color: var(--muted); }
+        .badge {
+            display: inline-block;
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 600;
+            background: #e6f7f0;
+            color: var(--accent);
+            border: 1px solid #b5ebd4;
+        }
+        .print-btn {
+            border: 1px solid var(--border);
+            background: #fff;
+            padding: 8px 14px;
+            border-radius: 8px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-top: 12px; }
+        .stat {
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 12px;
+            background: #fbfcfe;
+        }
+        .stat-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+        .stat-value { font-size: 16px; font-weight: 700; margin-top: 2px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+        th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }
+        th { font-size: 11px; text-transform: uppercase; color: var(--muted); }
+        pre {
+            background: #0f172a;
+            color: #e2e8f0;
+            padding: 14px;
+            border-radius: 10px;
+            overflow-x: auto;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        @@media print {
+            body { background: #fff; padding: 0; }
+            .sheet { border: none; padding: 0; }
+            .print-btn { display: none; }
+        }
+    </style>
+</head>
+<body>
+<main class="sheet">
+    <header>
+        <div>
+            <span class="badge">@Model.Mode.ToUpperInvariant() SESSION REPORT</span>
+            <h1>@(string.IsNullOrWhiteSpace(Model.ProblemTitle) ? $"Room {Model.RoomId}" : Model.ProblemTitle)</h1>
+            <div class="meta">
+                Room: <code>@Model.RoomId</code> · Language: <strong>@Model.Language</strong> ·
+                Edit Policy: <strong>@Model.EditPolicy</strong> · AI Policy: <strong>@Model.AiPolicy</strong> ·
+                Revision: <code>@(string.IsNullOrWhiteSpace(Model.Revision) ? "initial" : Model.Revision)</code>
+            </div>
+        </div>
+        <button type="button" class="print-btn" onclick="window.print()">Print / Save PDF</button>
+    </header>
+
+    @if (Model.Scorecard is { } sc)
+    {
+        <h2>Evaluation Scorecard</h2>
+        <div class="meta">
+            Reviewer: <strong>@sc.AuthorName</strong> · Recommendation: <strong>@sc.Recommendation.ToUpperInvariant()</strong> ·
+            Status: <strong>@(sc.SignedOff ? $"Signed off ({sc.SignedOffAt:u})" : "Draft")</strong>
+        </div>
+        <div class="grid">
+            <div class="stat"><div class="stat-label">Correctness</div><div class="stat-value">@sc.CorrectnessScore / 5</div></div>
+            <div class="stat"><div class="stat-label">Problem Solving</div><div class="stat-value">@sc.ProblemSolvingScore / 5</div></div>
+            <div class="stat"><div class="stat-label">Communication</div><div class="stat-value">@sc.CommunicationScore / 5</div></div>
+            <div class="stat"><div class="stat-label">Code Quality</div><div class="stat-value">@sc.CodeQualityScore / 5</div></div>
+        </div>
+        @if (!string.IsNullOrWhiteSpace(sc.Summary))
+        {
+            <p style="margin-top: 12px; white-space: pre-wrap;">@sc.Summary</p>
+        }
+        @if (sc.CitedEventIds.Count > 0)
+        {
+            <div class="meta">Cited replay events: @string.Join(", ", sc.CitedEventIds)</div>
+        }
+    }
+
+    @if (Model.LatestEvaluation is { } eval)
+    {
+        <h2>Latest Server Evaluation</h2>
+        <div class="grid">
+            <div class="stat"><div class="stat-label">Verified Pass Rate</div><div class="stat-value">@eval.PassedCount / @eval.TotalCount</div></div>
+            <div class="stat"><div class="stat-label">Visible Suite</div><div class="stat-value">@eval.VisiblePassed / @eval.VisibleTotal</div></div>
+            <div class="stat"><div class="stat-label">Hidden Suite (Redacted)</div><div class="stat-value">@eval.HiddenPassed / @eval.HiddenTotal</div></div>
+            <div class="stat"><div class="stat-label">Code Hash</div><div class="stat-value" style="font-size:12px;"><code>@(eval.CodeSha256.Length > 12 ? eval.CodeSha256[..12] : eval.CodeSha256)</code></div></div>
+        </div>
+    }
+
+    <h2>Participants (@Model.Participants.Count)</h2>
+    <table>
+        <thead><tr><th>Name</th><th>Role</th><th>Last Seen (UTC)</th></tr></thead>
+        <tbody>
+        @foreach (var p in Model.Participants)
+        {
+            <tr><td>@p.Username</td><td>@p.Role</td><td>@p.SeenAt.ToString("u")</td></tr>
+        }
+        </tbody>
+    </table>
+
+    <h2>Timeline &amp; Checkpoints (@Model.Events.Count)</h2>
+    <table>
+        <thead><tr><th>Time (UTC)</th><th>Type</th><th>Actor</th><th>Details</th><th>Revision</th></tr></thead>
+        <tbody>
+        @foreach (var ev in Model.Events)
+        {
+            <tr>
+                <td>@ev.CreatedAt.ToString("HH:mm:ss")</td>
+                <td>@ev.EventType</td>
+                <td>@ev.ActorName</td>
+                <td>@(string.IsNullOrWhiteSpace(ev.Label) ? ev.Summary : $"{ev.Label} — {ev.Summary}")</td>
+                <td><code>@ev.Revision</code></td>
+            </tr>
+        }
+        </tbody>
+    </table>
+
+    <h2>Final Code Snapshot</h2>
+    <pre><code>@Model.Code</code></pre>
+</main>
+</body>
+</html>
