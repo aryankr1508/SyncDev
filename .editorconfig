@@ -1,0 +1,4 @@
+root = true
+
+[**/Data/Migrations/*.cs]
+generated_code = true

@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>SyncDev.Domain.Primitives</RootNamespace>
+    <AssemblyName>SyncDev.Domain.Primitives</AssemblyName>
+  </PropertyGroup>
+</Project>

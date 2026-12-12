@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package syncdev.contracts.execution.v1;
+
+option csharp_namespace = "SyncDev.Contracts.Execution.V1";
+
+service ExecutionGrpc {
+  rpc Run (RunCodeRequest) returns (RunCodeResponse);
+  rpc Evaluate (EvaluateCodeRequest) returns (EvaluateCodeResponse);
+}
+
+message RunCodeRequest {
+  string room_id = 1;
+  string revision = 2;
+  string language = 3;
+  string source = 4;
+  string stdin = 5;
+  int32 timeout_ms = 6;
+}
+
+message RunCodeResponse {
+  string status = 1; // success | error | timeout
+  string stdout = 2;
+  string stderr = 3;
+  int32 exit_code = 4;
+  int64 duration_ms = 5;
+  string provider = 6;
+}
+
+message EvaluationTestCase {
+  string test_id = 1;
+  string label = 2;
+  string stdin = 3;
+  string expected_output = 4;
+  bool is_hidden = 5;
+}
+
+message EvaluateCodeRequest {
+  string room_id = 1;
+  string revision = 2;
+  string language = 3;
+  string source = 4;
+  int32 timeout_ms = 5;
+  repeated EvaluationTestCase test_cases = 6;
+}
+
+message EvaluationCaseResult {
+  string test_id = 1;
+  string label = 2;
+  bool is_hidden = 3;
+  bool passed = 4;
+  string status = 5;
+  string actual_output_redacted = 6;
+  string stderr_redacted = 7;
+  int64 duration_ms = 8;
+}
+
+message EvaluateCodeResponse {
+  string evaluation_id = 1;
+  string code_sha256 = 2;
+  string tests_sha256 = 3;
+  bool verified = 4;
+  int32 passed_count = 5;
+  int32 total_count = 6;
+  repeated EvaluationCaseResult results = 7;
+}

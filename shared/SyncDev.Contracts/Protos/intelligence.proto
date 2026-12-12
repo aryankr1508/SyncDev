@@ -1,0 +1,69 @@
+syntax = "proto3";
+
+package syncdev.contracts.intelligence.v1;
+
+option csharp_namespace = "SyncDev.Contracts.Intelligence.V1";
+
+service IntelligenceGrpc {
+  rpc Chat (CopilotChatRequest) returns (stream CopilotChatChunk);
+  rpc Assist (EditorAssistRequest) returns (EditorAssistResponse);
+  rpc StartRun (StartAiRunRequest) returns (StartAiRunResponse);
+}
+
+message CopilotChatRequest {
+  string room_id = 1;
+  string thread_id = 2;
+  string client_id = 3;
+  string caller_role = 4;
+  string room_mode = 5;
+  string ai_policy = 6;
+  string copilot_mode = 7; // ask | edit | agent
+  string prompt = 8;
+  string language = 9;
+  string code = 10;
+  string base_revision = 11;
+  string selection = 12;
+  string latest_output = 13;
+}
+
+message CopilotChatChunk {
+  string chunk_id = 1;
+  string kind = 2; // token | step | proposal | citation | done | error
+  string content = 3;
+  string proposal_json = 4;
+  bool is_final = 5;
+}
+
+message EditorAssistRequest {
+  string room_id = 1;
+  string client_id = 2;
+  string caller_role = 3;
+  string assist_kind = 4; // completion | inline-edit | fix-chip | explain
+  string language = 5;
+  string code = 6;
+  int32 cursor_line = 7;
+  int32 cursor_column = 8;
+  string prompt = 9;
+  string stderr = 10;
+}
+
+message EditorAssistResponse {
+  string assist_kind = 1;
+  string content = 2;
+  string proposal_json = 3;
+  string model_used = 4;
+  bool from_cache = 5;
+}
+
+message StartAiRunRequest {
+  string room_id = 1;
+  string workflow = 2; // fix-verify | evidence-panel | interviewer-copilot | replay-chapters | problem-generator
+  string caller_client_id = 3;
+  string caller_role = 4;
+  string input_json = 5;
+}
+
+message StartAiRunResponse {
+  string ai_run_id = 1;
+  string status = 2;
+}

@@ -1,0 +1,80 @@
+syntax = "proto3";
+
+package syncdev.contracts.events.v1;
+
+option csharp_namespace = "SyncDev.Contracts.Events.V1";
+
+// Canonical envelope for domain events published via the transactional outbox to Kafka.
+// Payloads carry IDs and redacted metadata only — never secrets or hidden test content.
+message EventEnvelopeV1 {
+  string message_id = 1;
+  string room_id = 2;
+  string event_type = 3;
+  int32 schema_version = 4;
+  string correlation_id = 5;
+  string trace_parent = 6;
+  int64 occurred_at_unix_ms = 7;
+
+  oneof payload {
+    RoomEventV1 room_event = 20;
+    ExecutionRequestedV1 execution_requested = 21;
+    ExecutionCompletedV1 execution_completed = 22;
+    AiRunEventV1 ai_run_event = 23;
+    KnowledgeIngestRequestedV1 knowledge_ingest_requested = 24;
+  }
+}
+
+message RoomEventV1 {
+  string event_id = 1;
+  string room_id = 2;
+  string kind = 3; // created | code | checkpoint | restore | run | test-run | settings | role | ai-patch | closed
+  string revision = 4;
+  string actor_id = 5;
+  string actor_name = 6;
+  string language = 7;
+  string mode = 8;
+  map<string, string> metadata = 9;
+}
+
+message ExecutionRequestedV1 {
+  string execution_id = 1;
+  string room_id = 2;
+  string revision = 3;
+  string language = 4;
+  string requested_by_client_id = 5;
+  bool is_evaluation = 6;
+}
+
+message ExecutionCompletedV1 {
+  string execution_id = 1;
+  string room_id = 2;
+  string revision = 3;
+  string language = 4;
+  string status = 5; // success | error | timeout
+  int32 exit_code = 6;
+  int64 duration_ms = 7;
+  int32 passed_count = 8;
+  int32 total_count = 9;
+  bool verified = 10;
+  string code_sha256 = 11;
+  string tests_sha256 = 12;
+}
+
+message AiRunEventV1 {
+  string ai_run_id = 1;
+  string room_id = 2;
+  string thread_id = 3;
+  string workflow = 4;
+  string step_name = 5;
+  string status = 6; // started | step-completed | proposal-ready | completed | failed
+  string summary = 7;
+  string proposal_id = 8;
+}
+
+message KnowledgeIngestRequestedV1 {
+  string document_id = 1;
+  string workspace_id = 2;
+  string scope = 3; // global | mode | room
+  string visibility = 4; // all | host-only
+  string content_hash = 5;
+}

@@ -1,0 +1,90 @@
+var builder = DistributedApplication.CreateBuilder(args);
+
+var profile = builder.Configuration["AppHost:Profile"] ?? "full";
+var isLiteProfile = string.Equals(profile, "lite", StringComparison.OrdinalIgnoreCase);
+
+var postgres = builder.AddPostgres("postgres")
+    .WithImage("pgvector/pgvector", "pg17")
+    .WithDataVolume("syncdev-pgdata");
+
+var syncdevDb = postgres.AddDatabase("syncdev");
+
+var execution = builder.AddDotnetProject("syncdev-execution", "../services/SyncDev.Execution/SyncDev.Execution.csproj")
+    .WithReference(syncdevDb)
+    .WaitFor(syncdevDb);
+
+var intelligence = builder.AddDotnetProject("syncdev-intelligence", "../services/SyncDev.Intelligence/SyncDev.Intelligence.csproj")
+    .WithReference(syncdevDb)
+    .WaitFor(syncdevDb);
+
+var knowledge = builder.AddDotnetProject("syncdev-knowledge", "../services/SyncDev.Knowledge/SyncDev.Knowledge.csproj")
+    .WithReference(syncdevDb)
+    .WaitFor(syncdevDb);
+
+var integrations = builder.AddDotnetProject("syncdev-integrations", "../services/SyncDev.Integrations/SyncDev.Integrations.csproj")
+    .WithReference(syncdevDb)
+    .WaitFor(syncdevDb);
+
+var gateway = builder.AddDotnetProject("syncdev-gateway", "../services/SyncDev.Gateway/SyncDev.Gateway.csproj")
+    .WithExternalHttpEndpoints()
+    .WithReference(syncdevDb)
+    .WithReference(execution)
+    .WithReference(intelligence)
+    .WithReference(knowledge)
+    .WaitFor(syncdevDb)
+    .WaitFor(execution)
+    .WaitFor(intelligence)
+    .WaitFor(knowledge);
+
+var services = new[] { gateway, execution, intelligence, knowledge, integrations };
+
+if (isLiteProfile)
+{
+    foreach (var svc in services)
+    {
+        svc.WithEnvironment("Messaging__Transport", "InMemory");
+    }
+}
+else
+{
+    var redpanda = builder.AddContainer("redpanda", "docker.redpanda.com/redpandadata/redpanda", "v24.3.1")
+        .WithArgs(
+            "redpanda",
+            "start",
+            "--mode", "dev-container",
+            "--smp", "1",
+            "--memory", "512M",
+            "--overprovisioned",
+            "--kafka-addr", "internal://0.0.0.0:9092,external://0.0.0.0:19092",
+            "--advertise-kafka-addr", "internal://redpanda:9092,external://localhost:19092",
+            "--schema-registry-addr", "0.0.0.0:8081")
+        .WithEndpoint(port: 19092, targetPort: 19092, name: "kafka")
+        .WithEndpoint(port: 8081, targetPort: 8081, name: "schema-registry");
+
+    var ollama = builder.AddContainer("ollama", "ollama/ollama", "0.6.8")
+        .WithHttpEndpoint(port: 11434, targetPort: 11434, name: "http")
+        .WithVolume("syncdev-ollama", "/root/.ollama");
+
+    // Pinned by digest; Piston isolate/cgroups sandbox requires --privileged on its dedicated container
+    // (language packages are installed during Phase 2 Execution setup).
+    var piston = builder.AddContainer("piston", "ghcr.io/engineer-man/piston")
+        .WithImageSHA256("2f66b7456189c4d713aa986d98eccd0b6ee16d26c7ec5f21b30e942756fd127a")
+        .WithContainerRuntimeArgs("--privileged")
+        .WithHttpEndpoint(port: 2000, targetPort: 2000, name: "http");
+
+    foreach (var svc in services)
+    {
+        svc.WithEnvironment("Messaging__Transport", "Kafka")
+            .WithEnvironment("Messaging__BootstrapServers", "localhost:19092")
+            .WaitFor(redpanda);
+    }
+
+    execution.WithEnvironment("Sandbox__PistonUrl", piston.GetEndpoint("http"))
+        .WaitFor(piston);
+    intelligence.WithEnvironment("AI__OllamaUrl", ollama.GetEndpoint("http"))
+        .WaitFor(ollama);
+    knowledge.WithEnvironment("AI__OllamaUrl", ollama.GetEndpoint("http"))
+        .WaitFor(ollama);
+}
+
+builder.Build().Run();

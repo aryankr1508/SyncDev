@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <RootNamespace>SyncDev.Intelligence</RootNamespace>
+    <AssemblyName>SyncDev.Intelligence</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Grpc.AspNetCore" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\shared\SyncDev.Contracts\SyncDev.Contracts.csproj" />
+    <ProjectReference Include="..\..\shared\SyncDev.Domain.Primitives\SyncDev.Domain.Primitives.csproj" />
+    <ProjectReference Include="..\..\shared\SyncDev.Messaging\SyncDev.Messaging.csproj" />
+    <ProjectReference Include="..\..\shared\SyncDev.ServiceDefaults\SyncDev.ServiceDefaults.csproj" />
+  </ItemGroup>
+</Project>

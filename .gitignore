@@ -42,3 +42,10 @@ pnpm-debug.log*
 
 # Local Supabase project link and CLI cache
 supabase/.temp/
+
+# .NET build outputs and IDE state (keep packages.lock.json tracked)
+bin/
+obj/
+.vs/
+.aspire/
+TestResults/

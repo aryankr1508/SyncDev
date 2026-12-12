@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>SyncDev.Contracts</RootNamespace>
+    <AssemblyName>SyncDev.Contracts</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Google.Protobuf" />
+    <PackageReference Include="Grpc.Net.Client" />
+    <PackageReference Include="Grpc.Tools" PrivateAssets="All" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Protobuf Include="Protos\events.proto" GrpcServices="None" />
+    <Protobuf Include="Protos\execution.proto" GrpcServices="Both" />
+    <Protobuf Include="Protos\intelligence.proto" GrpcServices="Both" />
+    <Protobuf Include="Protos\knowledge.proto" GrpcServices="Both" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package syncdev.contracts.knowledge.v1;
+
+option csharp_namespace = "SyncDev.Contracts.Knowledge.V1";
+
+service KnowledgeGrpc {
+  rpc Search (KnowledgeSearchRequest) returns (KnowledgeSearchResponse);
+}
+
+message KnowledgeSearchRequest {
+  string workspace_id = 1;
+  string room_id = 2;
+  string caller_role = 3; // Enforces visibility=all vs host-only before ranking
+  string query = 4;
+  int32 top_k = 5;
+  string mode_filter = 6;
+}
+
+message KnowledgeChunkHit {
+  string chunk_id = 1;
+  string document_id = 2;
+  string title = 3;
+  string content = 4;
+  double rrf_score = 5;
+  string source_type = 6;
+}
+
+message KnowledgeSearchResponse {
+  repeated KnowledgeChunkHit hits = 1;
+}

@@ -31,5 +31,27 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Test and build
+      - name: Test and build frontend
         run: npm run verify
+
+  dotnet-verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore .NET dependencies
+        run: dotnet restore SyncDev.slnx --locked-mode
+
+      - name: Build .NET solution
+        run: dotnet build SyncDev.slnx --no-restore -c Release
+
+      - name: Run .NET unit tests
+        run: dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"
