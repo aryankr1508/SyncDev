@@ -12,6 +12,7 @@ public sealed class KafkaMessageBus : IMessageBus, IDisposable
 {
     private readonly IProducer<string, byte[]> _producer;
     private readonly ILogger<KafkaMessageBus> _logger;
+    private int _disposed;
 
     public KafkaMessageBus(
         IOptions<MessagingOptions> options,
@@ -105,7 +106,19 @@ public sealed class KafkaMessageBus : IMessageBus, IDisposable
 
     public void Dispose()
     {
-        _producer.Flush(TimeSpan.FromSeconds(5));
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            _producer.Flush(TimeSpan.FromSeconds(5));
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+
         _producer.Dispose();
     }
 }

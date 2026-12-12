@@ -61,6 +61,26 @@ public sealed class GatewaySmokeEndpointTests : IClassFixture<GatewaySmokeEndpoi
     }
 
     [Fact]
+    public async Task UnknownBackendRoutesReturnNotFoundInsteadOfSpaHtml()
+    {
+        using var client = _factory.CreateClient();
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/does-not-exist")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/hubs/does-not-exist")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/mcp/does-not-exist")).StatusCode);
+    }
+
+    [Fact]
+    public async Task SpaFallbackServesIndexHtmlForClientRoutes()
+    {
+        using var client = _factory.CreateClient();
+        var response = await client.GetAsync("/editor/demo-room");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Contains("<div id=\"root\"></div>", html, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public void FailsFastInProductionWhenConnectionStringMissing()
     {
         using var unconfiguredFactory = new WebApplicationFactory<GatewayEntryPoint>()

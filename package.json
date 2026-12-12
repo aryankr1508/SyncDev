@@ -1,61 +1,32 @@
 {
   "name": "syncdev-editor",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "private": true,
   "dependencies": {
-    "@vercel/sandbox": "^2.9.0",
+    "@microsoft/signalr": "^11.0.0",
     "codemirror": "^5.65.20",
-    "express": "^4.21.2",
     "react": "^17.0.2",
     "react-avatar": "^4.0.0",
     "react-dom": "^17.0.2",
     "react-hot-toast": "^2.5.2",
-    "react-router-dom": "^6.30.4",
-    "socket.io": "^4.8.1",
-    "socket.io-client": "^4.8.1"
+    "react-router-dom": "^6.30.4"
   },
   "scripts": {
-    "start:front": "react-scripts start",
-    "dev": "concurrently --kill-others-on-fail --names server,client --prefix-colors green,cyan \"npm:server:dev\" \"npm:start:front\"",
-    "start": "npm run build && npm run server:prod",
-    "build": "react-scripts build",
-    "server:dev": "nodemon server.js",
-    "server:prod": "node server.js",
-    "test": "react-scripts test",
-    "verify": "npm test -- --watchAll=false && npm run build",
-    "smoke:session": "node scripts/session-smoke.js",
-    "smoke:api-session": "node scripts/api-session-smoke.js",
-    "smoke:ui": "node scripts/ui-smoke.js",
-    "smoke:execution": "node scripts/execution-smoke.js",
-    "sandbox:snapshot": "node scripts/create-execution-snapshot.js",
-    "eject": "react-scripts eject"
-  },
-  "eslintConfig": {
-    "extends": [
-      "react-app",
-      "react-app/jest"
-    ]
-  },
-  "browserslist": {
-    "production": [
-      ">0.2%",
-      "not dead",
-      "not op_mini all"
-    ],
-    "development": [
-      "last 1 chrome version",
-      "last 1 firefox version",
-      "last 1 safari version"
-    ]
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "verify": "npm test && npm run build"
   },
   "devDependencies": {
-    "@testing-library/jest-dom": "^5.16.2",
+    "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^12.1.3",
+    "@vitejs/plugin-react": "^4.7.0",
     "autoprefixer": "^10.4.21",
-    "concurrently": "^9.2.1",
-    "nodemon": "^3.1.10",
+    "jsdom": "^26.1.0",
     "postcss": "^8.5.6",
-    "react-scripts": "^5.0.1",
-    "tailwindcss": "^3.4.17"
+    "tailwindcss": "^3.4.17",
+    "vite": "^6.4.6",
+    "vitest": "^3.2.7"
   }
 }

@@ -1,0 +1,14 @@
+**/.git
+**/.vs
+**/.vscode
+**/.idea
+**/bin
+**/obj
+**/node_modules
+services/SyncDev.Gateway/wwwroot
+deep-research-report.md
+.env
+.env.*
+!.env.example
+supabase/.temp
+.vercel

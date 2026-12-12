@@ -45,6 +45,7 @@ builder.Services.AddGrpcClient<ExecutionGrpc.ExecutionGrpcClient>(options =>
 });
 
 var knownProxies = builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? [];
+var knownNetworks = builder.Configuration.GetSection("ReverseProxy:KnownNetworks").Get<string[]>() ?? [];
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
@@ -52,12 +53,20 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
     options.KnownProxies.Clear();
     options.KnownIPNetworks.Clear();
 
-    // Only trust explicitly configured proxies; raw X-Forwarded-For from arbitrary clients is ignored.
+    // Only trust explicitly configured proxies/CIDRs; raw X-Forwarded-For from arbitrary clients is ignored.
     foreach (var proxy in knownProxies)
     {
         if (IPAddress.TryParse(proxy, out var ip))
         {
             options.KnownProxies.Add(ip);
+        }
+    }
+
+    foreach (var cidr in knownNetworks)
+    {
+        if (System.Net.IPNetwork.TryParse(cidr, out var network))
+        {
+            options.KnownIPNetworks.Add(network);
         }
     }
 });
@@ -123,9 +132,11 @@ using (var validationScope = app.Services.CreateScope())
     _ = validationScope.ServiceProvider.GetRequiredService<DbContextOptions<CoreDbContext>>();
 }
 
+var migrateOnly = args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase);
+
 // Migrations run automatically only in Development or when explicitly enabled (e.g. integration tests);
-// production deployments run migrations in a separate deploy step before starting instances.
-if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+// production deployments pass --migrate-only in a dedicated migration step before starting instances.
+if (migrateOnly || app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<CoreDbContext>();
@@ -133,12 +144,20 @@ if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Dat
     {
         await db.Database.MigrateAsync();
     }
+
+    if (migrateOnly)
+    {
+        return;
+    }
 }
 
-if (knownProxies.Length > 0)
+if (knownProxies.Length > 0 || knownNetworks.Length > 0)
 {
     app.UseForwardedHeaders();
 }
+
+app.UseDefaultFiles();
+app.UseStaticFiles();
 
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseExceptionHandler();
@@ -152,6 +171,12 @@ if (app.Environment.IsDevelopment())
 app.MapControllers();
 app.MapHub<RoomHub>(RoomHub.HubPath);
 app.MapSyncDevDefaultEndpoints();
+
+// Never serve SPA index.html for unknown /api, /hubs, or /mcp routes.
+app.Map("/api/{**catchAll}", () => Results.NotFound());
+app.Map("/hubs/{**catchAll}", () => Results.NotFound());
+app.Map("/mcp/{**catchAll}", () => Results.NotFound());
+app.MapFallbackToFile("index.html");
 
 app.Run();
 

@@ -1,0 +1,257 @@
+name: syncdev
+
+services:
+  caddy:
+    image: caddy:2.9.1-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SYNCDEV_DOMAIN: ${SYNCDEV_DOMAIN:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      syncdev-gateway:
+        condition: service_healthy
+    networks:
+      - syncdev_internal
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-syncdev}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in deploy/.env}
+      POSTGRES_DB: ${POSTGRES_DB:-syncdev}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-syncdev} -d ${POSTGRES_DB:-syncdev}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - syncdev_internal
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.3.1
+    restart: unless-stopped
+    command:
+      - redpanda
+      - start
+      - --mode
+      - dev-container
+      - --smp
+      - "1"
+      - --memory
+      - 512M
+      - --overprovisioned
+      - --kafka-addr
+      - internal://0.0.0.0:9092
+      - --advertise-kafka-addr
+      - internal://redpanda:9092
+      - --schema-registry-addr
+      - 0.0.0.0:8081
+    volumes:
+      - redpanda_data:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster info -X brokers=127.0.0.1:9092 >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+    networks:
+      - syncdev_internal
+
+  ollama:
+    image: ollama/ollama:0.6.8
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - syncdev_internal
+
+  # Pinned by digest; Piston isolate/cgroups sandbox requires --privileged on its dedicated container only.
+  piston:
+    image: ghcr.io/engineer-man/piston@sha256:2f66b7456189c4d713aa986d98eccd0b6ee16d26c7ec5f21b30e942756fd127a
+    restart: unless-stopped
+    privileged: true
+    volumes:
+      - piston_packages:/piston/packages
+    networks:
+      - syncdev_internal
+
+  migrate-gateway:
+    build:
+      context: ..
+      dockerfile: services/SyncDev.Gateway/Dockerfile
+    command: ["dotnet", "SyncDev.Gateway.dll", "--migrate-only"]
+    restart: "no"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__syncdev: Host=postgres;Port=5432;Database=${POSTGRES_DB:-syncdev};Username=${POSTGRES_USER:-syncdev};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - syncdev_internal
+
+  migrate-execution:
+    build:
+      context: ..
+      dockerfile: services/SyncDev.Execution/Dockerfile
+    command: ["dotnet", "SyncDev.Execution.dll", "--migrate-only"]
+    restart: "no"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__syncdev: Host=postgres;Port=5432;Database=${POSTGRES_DB:-syncdev};Username=${POSTGRES_USER:-syncdev};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - syncdev_internal
+
+  migrate-integrations:
+    build:
+      context: ..
+      dockerfile: services/SyncDev.Integrations/Dockerfile
+    command: ["dotnet", "SyncDev.Integrations.dll", "--migrate-only"]
+    restart: "no"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__syncdev: Host=postgres;Port=5432;Database=${POSTGRES_DB:-syncdev};Username=${POSTGRES_USER:-syncdev};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - syncdev_internal
+
+  syncdev-execution:
+    build:
+      context: ..
+      dockerfile: services/SyncDev.Execution/Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Database__MigrateOnStartup: "false"
+      ConnectionStrings__syncdev: Host=postgres;Port=5432;Database=${POSTGRES_DB:-syncdev};Username=${POSTGRES_USER:-syncdev};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      Messaging__Transport: Kafka
+      Messaging__BootstrapServers: redpanda:9092
+      Sandbox__PistonUrl: http://piston:2000
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    depends_on:
+      migrate-execution:
+        condition: service_completed_successfully
+      redpanda:
+        condition: service_healthy
+      piston:
+        condition: service_started
+    networks:
+      - syncdev_internal
+
+  syncdev-intelligence:
+    build:
+      context: ..
+      dockerfile: services/SyncDev.Intelligence/Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Messaging__Transport: Kafka
+      Messaging__BootstrapServers: redpanda:9092
+      AI__OllamaUrl: http://ollama:11434
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    networks:
+      - syncdev_internal
+
+  syncdev-knowledge:
+    build:
+      context: ..
+      dockerfile: services/SyncDev.Knowledge/Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Messaging__Transport: Kafka
+      Messaging__BootstrapServers: redpanda:9092
+      AI__OllamaUrl: http://ollama:11434
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    depends_on:
+      redpanda:
+        condition: service_healthy
+      ollama:
+        condition: service_started
+    networks:
+      - syncdev_internal
+
+  syncdev-integrations:
+    build:
+      context: ..
+      dockerfile: services/SyncDev.Integrations/Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Database__MigrateOnStartup: "false"
+      ConnectionStrings__syncdev: Host=postgres;Port=5432;Database=${POSTGRES_DB:-syncdev};Username=${POSTGRES_USER:-syncdev};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      Messaging__Transport: Kafka
+      Messaging__BootstrapServers: redpanda:9092
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    depends_on:
+      migrate-integrations:
+        condition: service_completed_successfully
+      redpanda:
+        condition: service_healthy
+    networks:
+      - syncdev_internal
+
+  syncdev-gateway:
+    build:
+      context: ..
+      dockerfile: services/SyncDev.Gateway/Dockerfile
+    restart: unless-stopped
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      Database__MigrateOnStartup: "false"
+      ConnectionStrings__syncdev: Host=postgres;Port=5432;Database=${POSTGRES_DB:-syncdev};Username=${POSTGRES_USER:-syncdev};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      Messaging__Transport: Kafka
+      Messaging__BootstrapServers: redpanda:9092
+      Services__ExecutionUrl: http://syncdev-execution:8080
+      ReverseProxy__KnownNetworks__0: 172.16.0.0/12
+      ReverseProxy__KnownNetworks__1: 10.0.0.0/8
+      ReverseProxy__KnownNetworks__2: 192.168.0.0/16
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    depends_on:
+      migrate-gateway:
+        condition: service_completed_successfully
+      redpanda:
+        condition: service_healthy
+      syncdev-execution:
+        condition: service_started
+      syncdev-intelligence:
+        condition: service_started
+      syncdev-knowledge:
+        condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    networks:
+      - syncdev_internal
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pgdata:
+  redpanda_data:
+  ollama_data:
+  piston_packages:
+
+networks:
+  syncdev_internal:
+    driver: bridge

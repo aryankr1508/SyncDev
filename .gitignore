@@ -49,3 +49,4 @@ obj/
 .vs/
 .aspire/
 TestResults/
+services/SyncDev.Gateway/wwwroot/

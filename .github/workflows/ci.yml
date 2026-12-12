@@ -16,7 +16,7 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
 
     steps:
       - name: Check out repository
@@ -28,19 +28,11 @@ jobs:
           node-version: 20
           cache: npm
 
-      - name: Install dependencies
+      - name: Install frontend dependencies
         run: npm ci
 
-      - name: Test and build frontend
+      - name: Test and build Vite SPA into Gateway wwwroot
         run: npm run verify
-
-  dotnet-verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -55,3 +47,8 @@ jobs:
 
       - name: Run .NET unit tests
         run: dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"
+
+      - name: Validate production Compose manifest
+        env:
+          POSTGRES_PASSWORD: ci-validation-placeholder
+        run: docker compose -f deploy/compose.yaml config --quiet

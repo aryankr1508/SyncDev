@@ -26,6 +26,22 @@ builder.Services.AddScoped<IIntegrationEventConsumer, RoomEventSmokeConsumer>();
 
 var app = builder.Build();
 
+var migrateOnly = args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase);
+if (migrateOnly || app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetService<IntegrationsDbContext>();
+    if (db is not null && db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
+    {
+        await db.Database.MigrateAsync();
+    }
+
+    if (migrateOnly)
+    {
+        return;
+    }
+}
+
 app.UseMiddleware<CorrelationIdMiddleware>();
 
 if (app.Environment.IsDevelopment())

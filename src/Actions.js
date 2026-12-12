@@ -7,4 +7,4 @@ const ACTIONS = {
     SESSION_COMMAND: 'session-command',
 };
 
-module.exports = ACTIONS;
+export default ACTIONS;

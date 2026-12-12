@@ -50,13 +50,20 @@ using (var validationScope = app.Services.CreateScope())
     _ = validationScope.ServiceProvider.GetRequiredService<DbContextOptions<ExecutionDbContext>>();
 }
 
-if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+var migrateOnly = args.Contains("--migrate-only", StringComparer.OrdinalIgnoreCase);
+
+if (migrateOnly || app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
 {
     using var scope = app.Services.CreateScope();
     var db = scope.ServiceProvider.GetRequiredService<ExecutionDbContext>();
     if (db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
     {
         await db.Database.MigrateAsync();
+    }
+
+    if (migrateOnly)
+    {
+        return;
     }
 }
 
