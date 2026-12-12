@@ -39,6 +39,19 @@ export default defineConfig(({ mode }) => {
         },
         server: {
             port: 3000,
+            watch: {
+                // Chokidar v4 (Vite 6) ignores glob strings; use RegExp matchers for Windows/POSIX paths.
+                ignored: [
+                    /[\\/]\.vs([\\/]|$)/,
+                    /[\\/]bin([\\/]|$)/,
+                    /[\\/]obj([\\/]|$)/,
+                    /[\\/]obj-diag([\\/]|$)/,
+                    /[\\/]services([\\/]|$)/,
+                    /[\\/]shared([\\/]|$)/,
+                    /[\\/]SyncDev\.AppHost([\\/]|$)/,
+                    /[\\/]\.git([\\/]|$)/,
+                ],
+            },
             proxy: {
                 '/api': 'http://localhost:5001',
                 '/hubs': {
