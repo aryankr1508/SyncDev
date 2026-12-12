@@ -3,6 +3,11 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>SyncDev.AppHost</RootNamespace>
     <AssemblyName>SyncDev.AppHost</AssemblyName>
+    <!-- Visual Studio MSBuild (net472) ResolveAspireCliBundle can return empty paths when aspire CLI is not on PATH;
+         fall back cleanly to the local Aspire CLI bundle if present. -->
+    <DcpDir Condition="'$(DcpDir)' == '' and Exists('$(UserProfile)\.aspire\bundle\dcp\dcp.exe')">$(UserProfile)\.aspire\bundle\dcp</DcpDir>
+    <AspireDashboardDir Condition="'$(AspireDashboardDir)' == '' and Exists('$(UserProfile)\.aspire\bundle\dashboard\Aspire.Dashboard.exe')">$(UserProfile)\.aspire\bundle\dashboard</AspireDashboardDir>
+    <AspireTerminalHostDir Condition="'$(AspireTerminalHostDir)' == '' and Exists('$(UserProfile)\.aspire\bundle\terminalhost\Aspire.TerminalHost.exe')">$(UserProfile)\.aspire\bundle\terminalhost</AspireTerminalHostDir>
   </PropertyGroup>
 
   <ItemGroup>
