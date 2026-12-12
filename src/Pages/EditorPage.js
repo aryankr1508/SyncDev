@@ -190,8 +190,14 @@ const EditorPage = () => {
             source: codeRef.current,
             timeout: 4000,
             tests: session.tests,
+            roomId,
+            clientId: socket?.id,
+            clientToken: roomSession?.clientToken,
+            revision,
         });
-        recordExecution('test-run', result, revision);
+        if (!result.verified) {
+            recordExecution('test-run', result, revision);
+        }
         if (result.status === 'success') {
             toast.success(`${result.passed}/${result.total} tests passed`);
         } else if (result.status !== 'cancelled') {

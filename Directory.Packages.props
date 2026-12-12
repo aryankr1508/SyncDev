@@ -22,12 +22,14 @@
 
     <!-- Gateway & Reverse Proxy -->
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.16" />
     <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
 
     <!-- gRPC & Protobuf -->
     <PackageVersion Include="Google.Protobuf" Version="3.37.0" />
     <PackageVersion Include="Grpc.AspNetCore" Version="2.85.0" />
     <PackageVersion Include="Grpc.Net.Client" Version="2.85.0" />
+    <PackageVersion Include="Grpc.Net.ClientFactory" Version="2.85.0" />
     <PackageVersion Include="Grpc.Tools" Version="2.86.0" />
 
     <!-- Messaging -->

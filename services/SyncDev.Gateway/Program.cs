@@ -2,8 +2,11 @@ using System.Net;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
+using SyncDev.Contracts.Execution.V1;
+using SyncDev.Gateway.Consumers;
 using SyncDev.Gateway.Controllers;
 using SyncDev.Gateway.Data;
+using SyncDev.Gateway.Hubs;
 using SyncDev.Gateway.Services;
 using SyncDev.Messaging;
 using SyncDev.ServiceDefaults;
@@ -34,6 +37,12 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("syncde
 {
     builder.EnrichNpgsqlDbContext<CoreDbContext>();
 }
+
+var executionAddress = builder.Configuration["Services:ExecutionUrl"] ?? "https+http://syncdev-execution";
+builder.Services.AddGrpcClient<ExecutionGrpc.ExecutionGrpcClient>(options =>
+{
+    options.Address = new Uri(executionAddress);
+});
 
 var knownProxies = builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? [];
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
@@ -78,9 +87,25 @@ builder.Services.AddRateLimiter(options =>
                 AutoReplenishment = true,
             });
     });
+
+    options.AddPolicy(ExecuteController.ExecuteRateLimitPolicy, httpContext =>
+    {
+        var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            $"exec:{remoteIp}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 12,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true,
+            });
+    });
 });
 
+builder.Services.AddSingleton<RoomConnectionTracker>();
 builder.Services.AddScoped<RoomSyncService>();
+builder.Services.AddScoped<IIntegrationEventConsumer, ExecutionResultsConsumer>();
 builder.Services.AddHostedService<OutboxRelayHostedService>();
 builder.Services.AddHostedService<RoomRetentionHostedService>();
 
@@ -114,6 +139,7 @@ if (knownProxies.Length > 0)
 {
     app.UseForwardedHeaders();
 }
+
 app.UseMiddleware<CorrelationIdMiddleware>();
 app.UseExceptionHandler();
 app.UseRateLimiter();
@@ -124,6 +150,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapControllers();
+app.MapHub<RoomHub>(RoomHub.HubPath);
 app.MapSyncDevDefaultEndpoints();
 
 app.Run();

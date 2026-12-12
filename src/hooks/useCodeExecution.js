@@ -109,9 +109,58 @@ export const useCodeExecution = () => {
         [state.stdin]
     );
 
-    const runSuite = useCallback(async ({ tests = [], ...request }) => {
+    const runSuite = useCallback(async ({ tests = [], roomId, clientId, clientToken, revision, ...request }) => {
         if (activeRef.current) activeRef.current.cancel();
         dispatch({ type: 'START' });
+
+        if (roomId && clientId && clientToken && process.env.REACT_APP_SYNC_TRANSPORT === 'signalr') {
+            const abortController = new AbortController();
+            activeRef.current = { cancel: () => abortController.abort() };
+            try {
+                const base = (process.env.REACT_APP_BACKEND_URL || '').replace(/\/$/, '');
+                const response = await fetch(`${base}/api/rooms/${encodeURIComponent(roomId)}/evaluate`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({
+                        clientId,
+                        clientToken,
+                        language: request.language,
+                        source: request.source,
+                        revision,
+                        timeout: request.timeout,
+                    }),
+                    signal: abortController.signal,
+                });
+                const body = await response.json().catch(() => ({}));
+                const nextResult = response.ok
+                    ? body
+                    : {
+                        status: 'error',
+                        exitCode: 1,
+                        stdout: '',
+                        stderr: body.message || 'Server evaluation failed.\n',
+                        testResults: [],
+                    };
+                if (activeRef.current) {
+                    dispatch({ type: 'FINISH', result: nextResult });
+                    activeRef.current = null;
+                }
+                return nextResult;
+            } catch (error) {
+                const cancelledResult = {
+                    status: error.name === 'AbortError' ? 'cancelled' : 'error',
+                    exitCode: error.name === 'AbortError' ? null : 1,
+                    stdout: '',
+                    stderr: error.name === 'AbortError' ? 'Test run cancelled.\n' : 'The isolated execution service is unavailable.\n',
+                    testResults: [],
+                };
+                if (activeRef.current) {
+                    dispatch({ type: 'FINISH', result: cancelledResult });
+                    activeRef.current = null;
+                }
+                return cancelledResult;
+            }
+        }
 
         let cancelled = false;
         let currentExecution = null;

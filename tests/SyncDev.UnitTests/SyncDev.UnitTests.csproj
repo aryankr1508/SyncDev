@@ -8,6 +8,7 @@
   <ItemGroup>
     <PackageReference Include="coverlet.collector" PrivateAssets="All" />
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
@@ -15,6 +16,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\services\SyncDev.Execution\SyncDev.Execution.csproj" />
     <ProjectReference Include="..\..\services\SyncDev.Gateway\SyncDev.Gateway.csproj" />
     <ProjectReference Include="..\..\services\SyncDev.Integrations\SyncDev.Integrations.csproj" />
     <ProjectReference Include="..\..\shared\SyncDev.Contracts\SyncDev.Contracts.csproj" />
