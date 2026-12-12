@@ -1,0 +1,410 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Grpc.Core;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.SignalR;
+using SyncDev.Contracts.Intelligence.V1;
+using SyncDev.Domain.Primitives;
+using SyncDev.Gateway.Hubs;
+using SyncDev.Gateway.Services;
+
+namespace SyncDev.Gateway.Controllers;
+
+[ApiController]
+[Route("api/rooms/{roomId}/copilot")]
+public sealed class CopilotController : ControllerBase
+{
+    private readonly RoomSyncService _roomSync;
+    private readonly IntelligenceGrpc.IntelligenceGrpcClient _intelligence;
+    private readonly IHubContext<RoomHub> _hubContext;
+    private readonly RoomConnectionTracker _tracker;
+
+    public CopilotController(
+        RoomSyncService roomSync,
+        IntelligenceGrpc.IntelligenceGrpcClient intelligence,
+        IHubContext<RoomHub> hubContext,
+        RoomConnectionTracker tracker)
+    {
+        _roomSync = roomSync;
+        _intelligence = intelligence;
+        _hubContext = hubContext;
+        _tracker = tracker;
+    }
+
+    public sealed record CopilotChatPostRequest(
+        string ClientId,
+        string ClientToken,
+        string Prompt,
+        string? CopilotMode,
+        string? ThreadVisibility,
+        string? Language,
+        string? Selection,
+        string? LatestOutput,
+        string? BaseRevision);
+
+    public sealed record CopilotAssistPostRequest(
+        string ClientId,
+        string ClientToken,
+        string AssistKind,
+        string? Language,
+        string? Code,
+        int CursorLine,
+        int CursorColumn,
+        string? Prompt,
+        string? Stderr);
+
+    public sealed record ApplyProposalRequest(
+        string ClientId,
+        string ClientToken,
+        string? ProposalId,
+        string? Summary,
+        List<EditHunk>? Hunks);
+
+    [HttpGet("messages")]
+    public async Task<IActionResult> ListMessages(
+        string roomId,
+        [FromQuery] string clientId,
+        [FromQuery] string clientToken,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (_, client) = await _roomSync.AuthenticateRoomMemberAsync(roomId, clientId, clientToken, cancellationToken);
+            var reply = await _intelligence.ListThreadMessagesAsync(
+                new ThreadQueryRequest
+                {
+                    RoomId = roomId,
+                    ClientId = client.ClientId,
+                    CallerRole = client.Role,
+                },
+                cancellationToken: cancellationToken);
+
+            return Ok(new
+            {
+                messages = reply.Messages.Select(m => new
+                {
+                    messageId = m.MessageId,
+                    threadId = m.ThreadId,
+                    visibility = m.Visibility,
+                    senderRole = m.SenderRole,
+                    authorName = m.AuthorName,
+                    copilotMode = m.CopilotMode,
+                    content = m.Content,
+                    proposal = TryParseJsonElement(m.ProposalJson),
+                    modelUsed = m.ModelUsed,
+                    promptVersion = m.PromptVersion,
+                    createdAt = m.CreatedAtUtc,
+                }),
+            });
+        }
+        catch (RoomSyncException ex)
+        {
+            return StatusCode(ex.StatusCode, new { message = ex.Message });
+        }
+        catch (RpcException ex)
+        {
+            return MapRpcError(ex);
+        }
+    }
+
+    [HttpPost("chat")]
+    [EnableRateLimiting(ExecuteController.ExecuteRateLimitPolicy)]
+    public async Task<IActionResult> Chat(
+        string roomId,
+        [FromBody] CopilotChatPostRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Prompt))
+        {
+            return BadRequest(new { message = "A prompt is required." });
+        }
+
+        try
+        {
+            var (room, client) = await _roomSync.AuthenticateRoomMemberAsync(
+                roomId,
+                request.ClientId,
+                request.ClientToken,
+                cancellationToken);
+
+            var modeStr = request.CopilotMode?.Trim().ToLowerInvariant() ?? "ask";
+            var mode = modeStr switch
+            {
+                "edit" => CopilotMode.Edit,
+                "agent" => CopilotMode.Agent,
+                _ => CopilotMode.Ask,
+            };
+
+            _ = RoomPolicies.TryParseRoomRole(client.Role, out var role);
+            _ = RoomPolicies.TryParseAiPolicy(room.AiPolicy, out var aiPolicy);
+            if (!RoomPolicies.CanUseCopilotMode(role, aiPolicy, mode))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = $"Room AI policy '{room.AiPolicy}' does not allow '{modeStr}' for role '{client.Role}'.",
+                });
+            }
+
+            using var streamCall = _intelligence.Chat(
+                new CopilotChatRequest
+                {
+                    RoomId = roomId,
+                    WorkspaceId = room.WorkspaceId?.ToString() ?? string.Empty,
+                    ClientId = client.ClientId,
+                    CallerRole = client.Role,
+                    RoomMode = room.Mode,
+                    AiPolicy = room.AiPolicy,
+                    CopilotMode = modeStr,
+                    ThreadVisibility = request.ThreadVisibility ?? "private",
+                    AuthorName = client.Username,
+                    Prompt = request.Prompt.Trim(),
+                    Language = request.Language ?? room.Language,
+                    Code = room.Code,
+                    BaseRevision = request.BaseRevision ?? room.Revision,
+                    Selection = request.Selection ?? string.Empty,
+                    LatestOutput = request.LatestOutput ?? string.Empty,
+                },
+                cancellationToken: cancellationToken);
+
+            var content = new StringBuilder();
+            var proposalJson = string.Empty;
+            var modelUsed = string.Empty;
+
+            await foreach (var chunk in streamCall.ResponseStream.ReadAllAsync(cancellationToken))
+            {
+                if (chunk.Kind == "token")
+                {
+                    content.Append(chunk.Content);
+                }
+                else if (chunk.Kind == "proposal" && !string.IsNullOrWhiteSpace(chunk.ProposalJson))
+                {
+                    proposalJson = chunk.ProposalJson;
+                }
+                else if (chunk.Kind == "done")
+                {
+                    modelUsed = chunk.Content;
+                    if (!string.IsNullOrWhiteSpace(chunk.ProposalJson))
+                    {
+                        proposalJson = chunk.ProposalJson;
+                    }
+                }
+            }
+
+            var payload = new
+            {
+                roomId,
+                visibility = string.Equals(request.ThreadVisibility, "shared", StringComparison.OrdinalIgnoreCase)
+                    ? "shared"
+                    : "private",
+                copilotMode = modeStr,
+                content = content.ToString(),
+                proposal = TryParseJsonElement(proposalJson),
+                modelUsed,
+            };
+
+            if (payload.visibility == "shared")
+            {
+                await _hubContext.Clients.Group($"room:{roomId}")
+                    .SendAsync("copilot-update", payload, cancellationToken);
+            }
+
+            return Ok(payload);
+        }
+        catch (RoomSyncException ex)
+        {
+            return StatusCode(ex.StatusCode, new { message = ex.Message });
+        }
+        catch (RpcException ex)
+        {
+            return MapRpcError(ex);
+        }
+    }
+
+    [HttpPost("assist")]
+    [EnableRateLimiting(ExecuteController.ExecuteRateLimitPolicy)]
+    public async Task<IActionResult> Assist(
+        string roomId,
+        [FromBody] CopilotAssistPostRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null)
+        {
+            return BadRequest(new { message = "Assist payload is required." });
+        }
+
+        try
+        {
+            var (room, client) = await _roomSync.AuthenticateRoomMemberAsync(
+                roomId,
+                request.ClientId,
+                request.ClientToken,
+                cancellationToken);
+
+            var kind = request.AssistKind?.Trim().ToLowerInvariant() ?? "explain";
+            var requiredMode = kind is "inline-edit" or "fix-chip" ? CopilotMode.Edit : CopilotMode.Ask;
+            _ = RoomPolicies.TryParseRoomRole(client.Role, out var role);
+            _ = RoomPolicies.TryParseAiPolicy(room.AiPolicy, out var aiPolicy);
+            if (!RoomPolicies.CanUseCopilotMode(role, aiPolicy, requiredMode))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new
+                {
+                    message = $"Room AI policy '{room.AiPolicy}' blocks '{kind}' for your role.",
+                });
+            }
+
+            var reply = await _intelligence.AssistAsync(
+                new EditorAssistRequest
+                {
+                    RoomId = roomId,
+                    WorkspaceId = room.WorkspaceId?.ToString() ?? string.Empty,
+                    ClientId = client.ClientId,
+                    CallerRole = client.Role,
+                    AssistKind = kind,
+                    Language = request.Language ?? room.Language,
+                    Code = request.Code ?? room.Code,
+                    CursorLine = request.CursorLine,
+                    CursorColumn = request.CursorColumn,
+                    Prompt = request.Prompt ?? string.Empty,
+                    Stderr = request.Stderr ?? string.Empty,
+                },
+                cancellationToken: cancellationToken);
+
+            return Ok(new
+            {
+                assistKind = reply.AssistKind,
+                content = reply.Content,
+                proposal = TryParseJsonElement(reply.ProposalJson),
+                modelUsed = reply.ModelUsed,
+                fromCache = reply.FromCache,
+            });
+        }
+        catch (RoomSyncException ex)
+        {
+            return StatusCode(ex.StatusCode, new { message = ex.Message });
+        }
+        catch (RpcException ex)
+        {
+            return MapRpcError(ex);
+        }
+    }
+
+    [HttpPost("apply")]
+    public async Task<IActionResult> ApplyProposal(
+        string roomId,
+        [FromBody] ApplyProposalRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null || request.Hunks is null || request.Hunks.Count == 0)
+        {
+            return BadRequest(new { message = "Edit hunks are required." });
+        }
+
+        try
+        {
+            var correlationId = Activity.Current?.TraceId.ToString() ?? HttpContext.TraceIdentifier;
+            var proposalId = string.IsNullOrWhiteSpace(request.ProposalId) ? $"prop-{Guid.NewGuid():N}" : request.ProposalId;
+
+            var (state, anchoredLine) = await _roomSync.ApplyAiPatchAsync(
+                roomId,
+                request.ClientId,
+                request.ClientToken,
+                proposalId,
+                request.Hunks,
+                request.Summary,
+                correlationId,
+                cancellationToken);
+
+            await TryUpdateProposalStatusAsync(proposalId, roomId, "applied", request.ClientId, cancellationToken);
+
+            await _hubContext.Clients.Group($"room:{roomId}")
+                .SendAsync("code-change", new { code = state.Code, revision = state.Revision, origin = "+ai-apply" }, cancellationToken);
+
+            foreach (var member in _tracker.GetRoomConnections(roomId))
+            {
+                try
+                {
+                    var memberState = await _roomSync.GetAuthenticatedRoomStateAsync(
+                        member.RoomId,
+                        member.ClientId,
+                        member.ClientToken,
+                        cancellationToken);
+                    await _hubContext.Clients.Client(member.ConnectionId).SendAsync("session-state", memberState, cancellationToken);
+                }
+                catch (RoomSyncException)
+                {
+                }
+            }
+
+            return Ok(new
+            {
+                applied = true,
+                anchoredLine,
+                revision = state.Revision,
+                code = state.Code,
+            });
+        }
+        catch (RoomSyncException ex)
+        {
+            if (ex.StatusCode == StatusCodes.Status409Conflict && !string.IsNullOrWhiteSpace(request.ProposalId))
+            {
+                await TryUpdateProposalStatusAsync(request.ProposalId, roomId, "stale", request.ClientId, cancellationToken);
+            }
+
+            return StatusCode(ex.StatusCode, new { message = ex.Message });
+        }
+    }
+
+    private async Task TryUpdateProposalStatusAsync(
+        string proposalId,
+        string roomId,
+        string status,
+        string actorId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _intelligence.UpdateProposalStatusAsync(
+                new UpdateProposalStatusRequest
+                {
+                    ProposalId = proposalId,
+                    RoomId = roomId,
+                    Status = status,
+                    ActorId = actorId,
+                },
+                deadline: DateTime.UtcNow.AddSeconds(2),
+                cancellationToken: cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            // Best-effort status sync to Intelligence ledger; room patch result takes precedence.
+        }
+    }
+
+    private ObjectResult MapRpcError(RpcException ex) => ex.StatusCode switch
+    {
+        Grpc.Core.StatusCode.PermissionDenied => StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Status.Detail }),
+        Grpc.Core.StatusCode.ResourceExhausted => StatusCode(StatusCodes.Status429TooManyRequests, new { message = ex.Status.Detail }),
+        Grpc.Core.StatusCode.FailedPrecondition or Grpc.Core.StatusCode.InvalidArgument => BadRequest(new { message = ex.Status.Detail }),
+        _ => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "SyncDev Intelligence service is temporarily unavailable." }),
+    };
+
+    private static JsonElement? TryParseJsonElement(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            return doc.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+}

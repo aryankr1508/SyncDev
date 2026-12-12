@@ -19,6 +19,7 @@
     <ProjectReference Include="..\..\services\SyncDev.Execution\SyncDev.Execution.csproj" />
     <ProjectReference Include="..\..\services\SyncDev.Gateway\SyncDev.Gateway.csproj" />
     <ProjectReference Include="..\..\services\SyncDev.Integrations\SyncDev.Integrations.csproj" />
+    <ProjectReference Include="..\..\services\SyncDev.Intelligence\SyncDev.Intelligence.csproj" />
     <ProjectReference Include="..\..\shared\SyncDev.Contracts\SyncDev.Contracts.csproj" />
     <ProjectReference Include="..\..\shared\SyncDev.Messaging\SyncDev.Messaging.csproj" />
   </ItemGroup>

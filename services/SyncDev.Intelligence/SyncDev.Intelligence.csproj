@@ -5,7 +5,16 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="Aspire.Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="EFCore.NamingConventions" />
     <PackageReference Include="Grpc.AspNetCore" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" PrivateAssets="All" />
+    <PackageReference Include="Microsoft.Extensions.AI" />
+    <PackageReference Include="Microsoft.Extensions.AI.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="OllamaSharp" />
+    <PackageReference Include="OpenAI" />
   </ItemGroup>
 
   <ItemGroup>
@@ -13,5 +22,9 @@
     <ProjectReference Include="..\..\shared\SyncDev.Domain.Primitives\SyncDev.Domain.Primitives.csproj" />
     <ProjectReference Include="..\..\shared\SyncDev.Messaging\SyncDev.Messaging.csproj" />
     <ProjectReference Include="..\..\shared\SyncDev.ServiceDefaults\SyncDev.ServiceDefaults.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Prompts\*.md" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

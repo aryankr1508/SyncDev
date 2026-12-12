@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using SyncDev.Contracts.Execution.V1;
+using SyncDev.Contracts.Intelligence.V1;
 using SyncDev.Gateway.Consumers;
 using SyncDev.Gateway.Controllers;
 using SyncDev.Gateway.Data;
@@ -42,10 +43,16 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("syncde
     builder.EnrichNpgsqlDbContext<CoreDbContext>();
 }
 
-var executionAddress = builder.Configuration["Services:ExecutionUrl"] ?? "https+http://syncdev-execution";
+var executionAddress = builder.Configuration["Services:ExecutionUrl"] ?? "http://syncdev-execution";
 builder.Services.AddGrpcClient<ExecutionGrpc.ExecutionGrpcClient>(options =>
 {
     options.Address = new Uri(executionAddress);
+});
+
+var intelligenceAddress = builder.Configuration["Services:IntelligenceUrl"] ?? "http://syncdev-intelligence";
+builder.Services.AddGrpcClient<IntelligenceGrpc.IntelligenceGrpcClient>(options =>
+{
+    options.Address = new Uri(intelligenceAddress);
 });
 
 var knownProxies = builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? [];

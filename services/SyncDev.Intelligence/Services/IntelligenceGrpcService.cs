@@ -1,19 +1,675 @@
+using System.Text.Json;
 using Grpc.Core;
+using Microsoft.EntityFrameworkCore;
 using SyncDev.Contracts.Intelligence.V1;
+using SyncDev.Domain.Primitives;
+using SyncDev.Intelligence.Data;
+using SyncDev.Intelligence.Data.Entities;
+using SyncDev.Intelligence.Security;
 
 namespace SyncDev.Intelligence.Services;
 
 public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcBase
 {
-    public override Task Chat(
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    private readonly IntelligenceDbContext _db;
+    private readonly ModelRouterService _router;
+    private readonly IProviderAdapter _adapter;
+    private readonly ApiKeyProtector _protector;
+    private readonly SsrfUrlGuard _ssrfGuard;
+    private readonly TimeProvider _timeProvider;
+
+    public IntelligenceGrpcService(
+        IntelligenceDbContext db,
+        ModelRouterService router,
+        IProviderAdapter adapter,
+        ApiKeyProtector protector,
+        SsrfUrlGuard ssrfGuard,
+        TimeProvider timeProvider)
+    {
+        _db = db;
+        _router = router;
+        _adapter = adapter;
+        _protector = protector;
+        _ssrfGuard = ssrfGuard;
+        _timeProvider = timeProvider;
+    }
+
+    public override async Task Chat(
         CopilotChatRequest request,
         IServerStreamWriter<CopilotChatChunk> responseStream,
-        ServerCallContext context) =>
-        throw new RpcException(new Status(StatusCode.Unimplemented, "Copilot chat streaming will be implemented in Phase 5."));
+        ServerCallContext context)
+    {
+        var ct = context.CancellationToken;
+        if (!RoomPolicies.TryParseRoomRole(request.CallerRole, out var role))
+        {
+            role = RoomRole.Participant;
+        }
 
-    public override Task<EditorAssistResponse> Assist(EditorAssistRequest request, ServerCallContext context) =>
-        throw new RpcException(new Status(StatusCode.Unimplemented, "Editor assist will be implemented in Phase 5."));
+        if (!RoomPolicies.TryParseAiPolicy(request.AiPolicy, out var aiPolicy))
+        {
+            aiPolicy = AiPolicy.HintsOnly;
+        }
+
+        var copilotMode = ParseCopilotMode(request.CopilotMode);
+        if (!RoomPolicies.CanUseCopilotMode(role, aiPolicy, copilotMode))
+        {
+            throw new RpcException(new Status(
+                StatusCode.PermissionDenied,
+                $"Room AI policy '{aiPolicy.ToProtocolString()}' does not allow '{request.CopilotMode}' for role '{role.ToProtocolString()}'."));
+        }
+
+        var visibility = string.Equals(request.ThreadVisibility, "shared", StringComparison.OrdinalIgnoreCase)
+            ? "shared"
+            : "private";
+        var threadId = !string.IsNullOrWhiteSpace(request.ThreadId)
+            ? request.ThreadId.Trim()
+            : visibility == "shared"
+                ? $"shared:{request.RoomId}"
+                : $"priv:{request.RoomId}:{request.ClientId}";
+
+        var now = _timeProvider.GetUtcNow();
+        var thread = await _db.CopilotThreads.FirstOrDefaultAsync(t => t.ThreadId == threadId, ct);
+        if (thread is null)
+        {
+            thread = new CopilotThreadEntity
+            {
+                ThreadId = threadId,
+                RoomId = request.RoomId,
+                Visibility = visibility,
+                OwnerClientId = request.ClientId,
+                CreatedAt = now,
+            };
+            _db.CopilotThreads.Add(thread);
+            await _db.SaveChangesAsync(ct);
+        }
+
+        _db.CopilotMessages.Add(new CopilotMessageEntity
+        {
+            MessageId = $"msg-{Guid.NewGuid():N}",
+            ThreadId = threadId,
+            RoomId = request.RoomId,
+            SenderRole = "user",
+            AuthorName = string.IsNullOrWhiteSpace(request.AuthorName) ? role.ToProtocolString() : request.AuthorName,
+            CopilotMode = request.CopilotMode,
+            Content = request.Prompt,
+            CreatedAt = now,
+        });
+        await _db.SaveChangesAsync(ct);
+
+        var promptName = (role != RoomRole.Host && aiPolicy == AiPolicy.HintsOnly)
+            ? "copilot-hints-only.v1"
+            : copilotMode == CopilotMode.Edit
+                ? "copilot-edit.v1"
+                : "copilot-ask.v1";
+        var promptDef = PromptCatalog.Load(promptName);
+        var userPrompt = PromptCatalog.BuildUserPrompt(
+            request.Prompt,
+            request.Language,
+            request.Code,
+            request.Selection,
+            request.LatestOutput);
+
+        ModelCompletionResult completion;
+        try
+        {
+            var taskRoute = copilotMode == CopilotMode.Edit ? "edit" : "chat";
+            (completion, _) = await _router.RouteAndCompleteAsync(
+                request.WorkspaceId,
+                request.RoomId,
+                taskRoute,
+                $"copilot-{request.CopilotMode}",
+                role.ToProtocolString(),
+                promptDef.Version,
+                promptDef.SystemPrompt,
+                userPrompt,
+                ct);
+        }
+        catch (BudgetExceededException ex)
+        {
+            throw new RpcException(new Status(StatusCode.ResourceExhausted, ex.Message));
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, ex.Message));
+        }
+
+        var proposalJson = string.Empty;
+        var displayContent = completion.Content;
+
+        if (copilotMode == CopilotMode.Edit)
+        {
+            var proposalId = $"prop-{Guid.NewGuid():N}";
+            var parsed = TryNormalizeProposal(
+                proposalId,
+                request.BaseRevision,
+                request.Language,
+                request.Code,
+                completion.Content);
+            if (parsed is not null)
+            {
+                displayContent = parsed.Plan;
+                proposalJson = JsonSerializer.Serialize(parsed, JsonOptions);
+
+                _db.AiProposals.Add(new AiProposalEntity
+                {
+                    ProposalId = proposalId,
+                    RoomId = request.RoomId,
+                    ThreadId = threadId,
+                    BaseRevision = request.BaseRevision,
+                    Language = request.Language,
+                    HunksJson = JsonSerializer.Serialize(parsed.Hunks, JsonOptions),
+                    Status = "pending",
+                    CreatedAt = _timeProvider.GetUtcNow(),
+                });
+
+                await responseStream.WriteAsync(new CopilotChatChunk
+                {
+                    ChunkId = $"chk-{Guid.NewGuid():N}",
+                    Kind = "proposal",
+                    Content = parsed.Plan,
+                    ProposalJson = proposalJson,
+                    IsFinal = false,
+                }, ct);
+            }
+        }
+
+        _db.CopilotMessages.Add(new CopilotMessageEntity
+        {
+            MessageId = $"msg-{Guid.NewGuid():N}",
+            ThreadId = threadId,
+            RoomId = request.RoomId,
+            SenderRole = "assistant",
+            AuthorName = "SyncDev Copilot",
+            CopilotMode = request.CopilotMode,
+            Content = displayContent,
+            ProposalJson = proposalJson,
+            ModelUsed = $"{completion.ProviderType}/{completion.ModelUsed}",
+            PromptVersion = promptDef.Version,
+            CreatedAt = _timeProvider.GetUtcNow(),
+        });
+        await _db.SaveChangesAsync(ct);
+
+        await responseStream.WriteAsync(new CopilotChatChunk
+        {
+            ChunkId = $"chk-{Guid.NewGuid():N}",
+            Kind = "token",
+            Content = displayContent,
+            IsFinal = false,
+        }, ct);
+
+        await responseStream.WriteAsync(new CopilotChatChunk
+        {
+            ChunkId = $"chk-{Guid.NewGuid():N}",
+            Kind = "done",
+            Content = $"{completion.ProviderType}/{completion.ModelUsed}",
+            ProposalJson = proposalJson,
+            IsFinal = true,
+        }, ct);
+    }
+
+    public override async Task<EditorAssistResponse> Assist(EditorAssistRequest request, ServerCallContext context)
+    {
+        var kind = request.AssistKind?.Trim().ToLowerInvariant() ?? "explain";
+        var taskRoute = kind switch
+        {
+            "completion" => "completion",
+            "inline-edit" or "fix-chip" => "edit",
+            _ => "chat",
+        };
+        var promptDef = PromptCatalog.Load(kind switch
+        {
+            "completion" => "assist-completion.v1",
+            "inline-edit" or "fix-chip" => "copilot-edit.v1",
+            _ => "copilot-ask.v1",
+        });
+
+        var effectivePrompt = kind == "fix-chip"
+            ? $"Fix the error shown in stderr. {request.Prompt}"
+            : string.IsNullOrWhiteSpace(request.Prompt)
+                ? $"Provide {kind} assistance near line {request.CursorLine}."
+                : request.Prompt;
+
+        var userPrompt = PromptCatalog.BuildUserPrompt(
+            effectivePrompt,
+            request.Language,
+            request.Code,
+            string.Empty,
+            request.Stderr);
+
+        try
+        {
+            var (completion, _) = await _router.RouteAndCompleteAsync(
+                request.WorkspaceId,
+                request.RoomId,
+                taskRoute,
+                $"assist-{kind}",
+                request.CallerRole,
+                promptDef.Version,
+                promptDef.SystemPrompt,
+                userPrompt,
+                context.CancellationToken);
+
+            var proposalJson = string.Empty;
+            var content = completion.Content;
+            if (kind is "inline-edit" or "fix-chip")
+            {
+                var proposal = TryNormalizeProposal(
+                    $"prop-{Guid.NewGuid():N}",
+                    string.Empty,
+                    request.Language,
+                    request.Code,
+                    completion.Content);
+                if (proposal is not null)
+                {
+                    content = proposal.Plan;
+                    proposalJson = JsonSerializer.Serialize(proposal, JsonOptions);
+                }
+            }
+
+            return new EditorAssistResponse
+            {
+                AssistKind = kind,
+                Content = content,
+                ProposalJson = proposalJson,
+                ModelUsed = $"{completion.ProviderType}/{completion.ModelUsed}",
+                FromCache = false,
+            };
+        }
+        catch (BudgetExceededException ex)
+        {
+            throw new RpcException(new Status(StatusCode.ResourceExhausted, ex.Message));
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, ex.Message));
+        }
+    }
 
     public override Task<StartAiRunResponse> StartRun(StartAiRunRequest request, ServerCallContext context) =>
         throw new RpcException(new Status(StatusCode.Unimplemented, "Agent workflows will be implemented in Phase 7."));
+
+    public override async Task<ModelHubConfigResponse> ListModelHub(WorkspaceScopeRequest request, ServerCallContext context)
+    {
+        var ct = context.CancellationToken;
+        var ws = request.WorkspaceId;
+
+        var providers = await _db.ProviderConnections
+            .AsNoTracking()
+            .Where(p => p.WorkspaceId == ws && (p.Scope == "workspace" || p.OwnerUserId == request.OwnerUserId))
+            .OrderByDescending(p => p.UpdatedAt)
+            .ToListAsync(ct);
+
+        var routes = await _db.ModelRoutes
+            .AsNoTracking()
+            .Where(r => r.WorkspaceId == ws)
+            .OrderBy(r => r.TaskRoute)
+            .ThenBy(r => r.FallbackOrder)
+            .ToListAsync(ct);
+
+        var budget = await _db.Budgets
+            .AsNoTracking()
+            .FirstOrDefaultAsync(b => b.WorkspaceId == ws, ct);
+
+        var now = _timeProvider.GetUtcNow();
+        var monthStart = new DateTimeOffset(now.Year, now.Month, 1, 0, 0, 0, TimeSpan.Zero);
+        var monthlyUsed = await _db.UsageLedger
+            .Where(u => u.WorkspaceId == ws && u.CreatedAt >= monthStart)
+            .SumAsync(u => (long)u.PromptTokens + u.CompletionTokens, ct);
+
+        var resp = new ModelHubConfigResponse
+        {
+            Budget = new AiBudgetDto
+            {
+                MonthlyTokenCap = budget?.MonthlyTokenCap ?? 2_000_000,
+                RoomTokenCap = budget?.RoomTokenCap ?? 150_000,
+                MonthlyTokensUsed = monthlyUsed,
+                EnforceHardStop = budget?.EnforceHardStop ?? true,
+                LocalModelsOnly = budget?.LocalModelsOnly ?? false,
+            },
+        };
+
+        resp.Providers.AddRange(providers.Select(p => new ProviderSummary
+        {
+            ProviderConnectionId = p.ProviderConnectionId.ToString(),
+            WorkspaceId = p.WorkspaceId,
+            ProviderType = p.ProviderType,
+            DisplayName = p.DisplayName,
+            BaseUrl = p.BaseUrl,
+            MaskedKey = p.MaskedKey,
+            IsLocal = p.IsLocal,
+            Enabled = p.Enabled,
+            Scope = p.Scope,
+        }));
+
+        resp.Routes.AddRange(routes.Select(r => new ModelRouteDto
+        {
+            TaskRoute = r.TaskRoute,
+            ProviderConnectionId = r.ProviderConnectionId.ToString(),
+            ModelId = r.ModelId,
+            FallbackOrder = r.FallbackOrder,
+        }));
+
+        return resp;
+    }
+
+    public override async Task<ProviderSummary> SaveProvider(SaveProviderRequest request, ServerCallContext context)
+    {
+        var providerType = NormalizeProviderType(request.ProviderType);
+        var isLocal = providerType == "ollama";
+        var baseUrl = string.IsNullOrWhiteSpace(request.BaseUrl)
+            ? DefaultBaseUrlFor(providerType)
+            : request.BaseUrl.Trim();
+
+        var ssrfCheck = await _ssrfGuard.ValidateAsync(baseUrl, isLocal, context.CancellationToken);
+        if (!ssrfCheck.Allowed)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, ssrfCheck.Error ?? "Invalid provider URL."));
+        }
+
+        var entity = new ProviderConnectionEntity
+        {
+            ProviderConnectionId = Guid.NewGuid(),
+            WorkspaceId = request.WorkspaceId,
+            OwnerUserId = request.OwnerUserId,
+            Scope = string.Equals(request.Scope, "personal", StringComparison.OrdinalIgnoreCase) ? "personal" : "workspace",
+            ProviderType = providerType,
+            DisplayName = string.IsNullOrWhiteSpace(request.DisplayName) ? providerType : request.DisplayName.Trim(),
+            BaseUrl = ssrfCheck.ValidatedUri!.ToString().TrimEnd('/'),
+            EncryptedApiKey = _protector.Protect(request.ApiKey),
+            MaskedKey = ApiKeyProtector.MaskKey(request.ApiKey),
+            IsLocal = isLocal,
+            Enabled = request.Enabled,
+            UpdatedAt = _timeProvider.GetUtcNow(),
+        };
+
+        _db.ProviderConnections.Add(entity);
+        await _db.SaveChangesAsync(context.CancellationToken);
+
+        return new ProviderSummary
+        {
+            ProviderConnectionId = entity.ProviderConnectionId.ToString(),
+            WorkspaceId = entity.WorkspaceId,
+            ProviderType = entity.ProviderType,
+            DisplayName = entity.DisplayName,
+            BaseUrl = entity.BaseUrl,
+            MaskedKey = entity.MaskedKey,
+            IsLocal = entity.IsLocal,
+            Enabled = entity.Enabled,
+            Scope = entity.Scope,
+        };
+    }
+
+    public override async Task<OperationAck> DeleteProvider(DeleteProviderRequest request, ServerCallContext context)
+    {
+        if (!Guid.TryParse(request.ProviderConnectionId, out var id))
+        {
+            return new OperationAck { Ok = false, Message = "Invalid provider id." };
+        }
+
+        var existing = await _db.ProviderConnections
+            .FirstOrDefaultAsync(p => p.ProviderConnectionId == id && p.WorkspaceId == request.WorkspaceId, context.CancellationToken);
+        if (existing is null)
+        {
+            return new OperationAck { Ok = false, Message = "Provider not found." };
+        }
+
+        _db.ProviderConnections.Remove(existing);
+        await _db.SaveChangesAsync(context.CancellationToken);
+        return new OperationAck { Ok = true, Message = "Deleted." };
+    }
+
+    public override async Task<TestProviderResponse> TestProvider(TestProviderRequest request, ServerCallContext context)
+    {
+        var ct = context.CancellationToken;
+        var providerType = NormalizeProviderType(request.ProviderType);
+        var baseUrl = string.IsNullOrWhiteSpace(request.BaseUrl) ? DefaultBaseUrlFor(providerType) : request.BaseUrl.Trim();
+        var apiKey = request.ApiKey;
+
+        if (string.IsNullOrWhiteSpace(apiKey) && Guid.TryParse(request.ProviderConnectionId, out var existingId))
+        {
+            var stored = await _db.ProviderConnections
+                .AsNoTracking()
+                .FirstOrDefaultAsync(p => p.ProviderConnectionId == existingId && p.WorkspaceId == request.WorkspaceId, ct);
+            if (stored is not null)
+            {
+                providerType = stored.ProviderType;
+                baseUrl = stored.BaseUrl;
+                apiKey = _protector.Unprotect(stored.EncryptedApiKey);
+            }
+        }
+
+        var isLocal = providerType == "ollama";
+        var ssrfCheck = await _ssrfGuard.ValidateAsync(baseUrl, isLocal, ct);
+        if (!ssrfCheck.Allowed)
+        {
+            return new TestProviderResponse { Ok = false, Message = ssrfCheck.Error ?? "Blocked URL." };
+        }
+
+        var target = new ProviderTarget(
+            request.ProviderConnectionId,
+            providerType,
+            ssrfCheck.ValidatedUri!.ToString().TrimEnd('/'),
+            apiKey,
+            ModelRouterService.DefaultModelFor(providerType, "chat"),
+            isLocal);
+
+        var (ok, message, models) = await _adapter.TestConnectionAsync(target, ct);
+        var resp = new TestProviderResponse { Ok = ok, Message = message };
+        resp.Models.AddRange(models);
+        return resp;
+    }
+
+    public override async Task<OperationAck> SaveModelRoute(SaveModelRouteRequest request, ServerCallContext context)
+    {
+        if (!Guid.TryParse(request.ProviderConnectionId, out var connId))
+        {
+            return new OperationAck { Ok = false, Message = "Invalid provider connection id." };
+        }
+
+        var taskRoute = request.TaskRoute?.Trim().ToLowerInvariant() switch
+        {
+            "completion" => "completion",
+            "edit" => "edit",
+            "agent" => "agent",
+            _ => "chat",
+        };
+
+        var existing = await _db.ModelRoutes
+            .FirstOrDefaultAsync(
+                r => r.WorkspaceId == request.WorkspaceId
+                    && r.TaskRoute == taskRoute
+                    && r.FallbackOrder == request.FallbackOrder,
+                context.CancellationToken);
+
+        if (existing is null)
+        {
+            _db.ModelRoutes.Add(new ModelRouteEntity
+            {
+                ModelRouteId = Guid.NewGuid(),
+                WorkspaceId = request.WorkspaceId,
+                TaskRoute = taskRoute,
+                ProviderConnectionId = connId,
+                ModelId = request.ModelId.Trim(),
+                FallbackOrder = Math.Clamp(request.FallbackOrder, 0, 10),
+                UpdatedAt = _timeProvider.GetUtcNow(),
+            });
+        }
+        else
+        {
+            existing.ProviderConnectionId = connId;
+            existing.ModelId = request.ModelId.Trim();
+            existing.UpdatedAt = _timeProvider.GetUtcNow();
+        }
+
+        await _db.SaveChangesAsync(context.CancellationToken);
+        return new OperationAck { Ok = true, Message = "Route saved." };
+    }
+
+    public override async Task<OperationAck> SaveBudget(SaveBudgetRequest request, ServerCallContext context)
+    {
+        var existing = await _db.Budgets.FirstOrDefaultAsync(b => b.WorkspaceId == request.WorkspaceId, context.CancellationToken);
+        if (existing is null)
+        {
+            existing = new AiBudgetEntity { WorkspaceId = request.WorkspaceId };
+            _db.Budgets.Add(existing);
+        }
+
+        existing.MonthlyTokenCap = Math.Max(1_000, request.MonthlyTokenCap);
+        existing.RoomTokenCap = Math.Max(500, request.RoomTokenCap);
+        existing.EnforceHardStop = request.EnforceHardStop;
+        existing.LocalModelsOnly = request.LocalModelsOnly;
+        existing.UpdatedAt = _timeProvider.GetUtcNow();
+        await _db.SaveChangesAsync(context.CancellationToken);
+        return new OperationAck { Ok = true, Message = "Budget updated." };
+    }
+
+    public override async Task<ThreadMessagesResponse> ListThreadMessages(ThreadQueryRequest request, ServerCallContext context)
+    {
+        var ct = context.CancellationToken;
+        var privateThreadId = $"priv:{request.RoomId}:{request.ClientId}";
+        var sharedThreadId = $"shared:{request.RoomId}";
+
+        var messages = await _db.CopilotMessages
+            .AsNoTracking()
+            .Include(m => m.Thread)
+            .Where(m => m.RoomId == request.RoomId
+                && (m.ThreadId == sharedThreadId || m.ThreadId == privateThreadId))
+            .OrderBy(m => m.CreatedAt)
+            .Take(100)
+            .ToListAsync(ct);
+
+        var resp = new ThreadMessagesResponse();
+        resp.Messages.AddRange(messages.Select(m => new CopilotMessageDto
+        {
+            MessageId = m.MessageId,
+            ThreadId = m.ThreadId,
+            Visibility = m.Thread.Visibility,
+            SenderRole = m.SenderRole,
+            AuthorName = m.AuthorName,
+            CopilotMode = m.CopilotMode,
+            Content = m.Content,
+            ProposalJson = m.ProposalJson,
+            ModelUsed = m.ModelUsed,
+            PromptVersion = m.PromptVersion,
+            CreatedAtUtc = m.CreatedAt.ToString("O"),
+        }));
+        return resp;
+    }
+
+    public override async Task<OperationAck> UpdateProposalStatus(UpdateProposalStatusRequest request, ServerCallContext context)
+    {
+        var proposal = await _db.AiProposals
+            .FirstOrDefaultAsync(p => p.ProposalId == request.ProposalId && p.RoomId == request.RoomId, context.CancellationToken);
+        if (proposal is null)
+        {
+            return new OperationAck { Ok = false, Message = "Proposal not found." };
+        }
+
+        proposal.Status = request.Status switch
+        {
+            "applied" => "applied",
+            "rejected" => "rejected",
+            "stale" => "stale",
+            _ => proposal.Status,
+        };
+        proposal.ResolvedAt = _timeProvider.GetUtcNow();
+        await _db.SaveChangesAsync(context.CancellationToken);
+        return new OperationAck { Ok = true, Message = "Updated." };
+    }
+
+    private static CopilotMode ParseCopilotMode(string? mode) => mode?.Trim().ToLowerInvariant() switch
+    {
+        "edit" => CopilotMode.Edit,
+        "agent" => CopilotMode.Agent,
+        _ => CopilotMode.Ask,
+    };
+
+    private static string NormalizeProviderType(string? raw) => raw?.Trim().ToLowerInvariant() switch
+    {
+        "openai" => "openai",
+        "anthropic" => "anthropic",
+        "gemini" => "gemini",
+        "groq" => "groq",
+        "azure-openai" => "azure-openai",
+        "openai-compatible" => "openai-compatible",
+        _ => "ollama",
+    };
+
+    private static string DefaultBaseUrlFor(string providerType) => providerType switch
+    {
+        "openai" => "https://api.openai.com/v1",
+        "anthropic" => "https://api.anthropic.com/v1",
+        "groq" => "https://api.groq.com/openai/v1",
+        "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai",
+        _ => "http://localhost:11434",
+    };
+
+    private sealed record ParsedProposalDto(
+        string ProposalId,
+        string BaseRevision,
+        string Language,
+        string Plan,
+        bool Stale,
+        List<EditHunk> Hunks);
+
+    private static ParsedProposalDto? TryNormalizeProposal(
+        string proposalId,
+        string baseRevision,
+        string language,
+        string currentCode,
+        string rawModelResponse)
+    {
+        var trimmed = rawModelResponse.Trim();
+        if (trimmed.StartsWith("```", StringComparison.Ordinal))
+        {
+            var firstBrace = trimmed.IndexOf('{', StringComparison.Ordinal);
+            var lastBrace = trimmed.LastIndexOf('}');
+            if (firstBrace >= 0 && lastBrace > firstBrace)
+            {
+                trimmed = trimmed[firstBrace..(lastBrace + 1)];
+            }
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed);
+            var root = doc.RootElement;
+            var plan = root.TryGetProperty("plan", out var p) ? p.GetString() ?? "Proposed code edit" : "Proposed code edit";
+            var hunks = new List<EditHunk>();
+            if (root.TryGetProperty("hunks", out var hArr) && hArr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var h in hArr.EnumerateArray())
+                {
+                    var orig = h.TryGetProperty("originalSnippet", out var o) ? o.GetString() ?? string.Empty : string.Empty;
+                    var repl = h.TryGetProperty("replacementSnippet", out var r) ? r.GetString() ?? string.Empty : string.Empty;
+                    if (string.IsNullOrEmpty(orig))
+                    {
+                        continue;
+                    }
+
+                    hunks.Add(new EditHunk(
+                        h.TryGetProperty("filePath", out var fp) ? fp.GetString() ?? "main" : "main",
+                        h.TryGetProperty("startLine", out var sl) ? sl.GetInt32() : 1,
+                        h.TryGetProperty("endLine", out var el) ? el.GetInt32() : 1,
+                        orig,
+                        repl,
+                        h.TryGetProperty("reason", out var rs) ? rs.GetString() ?? string.Empty : string.Empty));
+                }
+            }
+
+            if (hunks.Count == 0)
+            {
+                return null;
+            }
+
+            var dryRun = SnippetAnchor.TryApplyHunks(currentCode, hunks);
+            return new ParsedProposalDto(proposalId, baseRevision, language, plan, dryRun.IsStale, hunks);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 }

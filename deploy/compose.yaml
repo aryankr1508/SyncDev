@@ -128,6 +128,21 @@ services:
     networks:
       - syncdev_internal
 
+  migrate-intelligence:
+    build:
+      context: ..
+      dockerfile: services/SyncDev.Intelligence/Dockerfile
+    command: ["dotnet", "SyncDev.Intelligence.dll", "--migrate-only"]
+    restart: "no"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__syncdev: Host=postgres;Port=5432;Database=${POSTGRES_DB:-syncdev};Username=${POSTGRES_USER:-syncdev};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - syncdev_internal
+
   syncdev-execution:
     build:
       context: ..
@@ -158,11 +173,15 @@ services:
     restart: unless-stopped
     environment:
       ASPNETCORE_ENVIRONMENT: Production
+      Database__MigrateOnStartup: "false"
+      ConnectionStrings__syncdev: Host=postgres;Port=5432;Database=${POSTGRES_DB:-syncdev};Username=${POSTGRES_USER:-syncdev};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
       Messaging__Transport: Kafka
       Messaging__BootstrapServers: redpanda:9092
       AI__OllamaUrl: http://ollama:11434
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
+      migrate-intelligence:
+        condition: service_completed_successfully
       redpanda:
         condition: service_healthy
       ollama:
@@ -221,6 +240,7 @@ services:
       Messaging__Transport: Kafka
       Messaging__BootstrapServers: redpanda:9092
       Services__ExecutionUrl: http://syncdev-execution:8080
+      Services__IntelligenceUrl: http://syncdev-intelligence:8080
       ReverseProxy__KnownNetworks__0: 172.16.0.0/12
       ReverseProxy__KnownNetworks__1: 10.0.0.0/8
       ReverseProxy__KnownNetworks__2: 192.168.0.0/16

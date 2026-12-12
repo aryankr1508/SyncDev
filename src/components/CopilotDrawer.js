@@ -1,0 +1,569 @@
+import React, { useEffect, useState } from 'react';
+import toast from 'react-hot-toast';
+import {
+    applyAiProposal,
+    assistCode,
+    chatCopilot,
+    getAuthState,
+    getModelHub,
+    listCopilotMessages,
+    saveAiBudget,
+    saveAiProvider,
+    saveAiRoute,
+    testAiProvider,
+} from '../utils/productApi';
+
+const inputClass =
+    'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-sync dark:border-[#29344e] dark:bg-[#0a1023] dark:text-slate-100';
+
+const SLASH_CHIPS = ['/fix', '/explain', '/refactor', '/complexity'];
+
+const CopilotDrawer = ({
+    open,
+    onClose,
+    roomId,
+    clientId,
+    clientToken,
+    currentRole,
+    aiPolicy = 'hints-only',
+    language = 'javascript',
+    code = '',
+    baseRevision = '',
+    latestStderr = '',
+    canEdit = true,
+    onAppliedCode,
+    ghostEnabled,
+    onToggleGhost,
+    initialPrompt = '',
+    socket,
+}) => {
+    const [mode, setMode] = useState('ask');
+    const [visibility, setVisibility] = useState('private');
+    const [prompt, setPrompt] = useState('');
+    const [includeOutput, setIncludeOutput] = useState(Boolean(latestStderr));
+    const [messages, setMessages] = useState([]);
+    const [busy, setBusy] = useState(false);
+    const [showModelHub, setShowModelHub] = useState(false);
+    const [workspaceId, setWorkspaceId] = useState('');
+    const [hubConfig, setHubConfig] = useState(null);
+    const [providerDraft, setProviderDraft] = useState({
+        providerType: 'ollama',
+        displayName: 'Local Ollama',
+        baseUrl: 'http://localhost:11434',
+        apiKey: '',
+    });
+    const [testModels, setTestModels] = useState([]);
+    const [lastPrePatchCode, setLastPrePatchCode] = useState('');
+
+    const canEditMode =
+        currentRole === 'host' ||
+        (currentRole === 'participant' && (aiPolicy === 'copilot' || aiPolicy === 'agent'));
+
+    useEffect(() => {
+        if (initialPrompt) {
+            setPrompt(initialPrompt);
+        }
+    }, [initialPrompt]);
+
+    useEffect(() => {
+        if (!open || !roomId || !clientId || !clientToken) return undefined;
+        let cancelled = false;
+        listCopilotMessages(roomId, { clientId, clientToken })
+            .then((data) => {
+                if (!cancelled) setMessages(data.messages || []);
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [open, roomId, clientId, clientToken]);
+
+    useEffect(() => {
+        if (!socket) return undefined;
+        const onCopilotUpdate = (payload) => {
+            if (!payload || payload.visibility !== 'shared') return;
+            setMessages((cur) => [
+                ...cur,
+                {
+                    messageId: `rt-${Date.now()}`,
+                    senderRole: 'assistant',
+                    authorName: 'SyncDev Copilot',
+                    visibility: 'shared',
+                    copilotMode: payload.copilotMode || 'ask',
+                    content: payload.content || '',
+                    proposal: payload.proposal || null,
+                    modelUsed: payload.modelUsed || '',
+                },
+            ]);
+        };
+        socket.on?.('copilot-update', onCopilotUpdate);
+        return () => socket.off?.('copilot-update', onCopilotUpdate);
+    }, [socket]);
+
+    const openModelHub = async () => {
+        const next = !showModelHub;
+        setShowModelHub(next);
+        if (!next) return;
+        try {
+            const me = await getAuthState();
+            const wsId = me?.workspaces?.[0]?.workspaceId || '';
+            setWorkspaceId(wsId);
+            if (wsId) {
+                const cfg = await getModelHub(wsId);
+                setHubConfig(cfg);
+            }
+        } catch (err) {
+            toast.error(err.message);
+        }
+    };
+
+    const sendChat = async (event) => {
+        event.preventDefault();
+        if (!prompt.trim() || busy) return;
+        const text = prompt.trim();
+        setPrompt('');
+        setMessages((cur) => [
+            ...cur,
+            {
+                messageId: `u-${Date.now()}`,
+                senderRole: 'user',
+                authorName: 'You',
+                visibility,
+                copilotMode: mode,
+                content: text,
+            },
+        ]);
+        setBusy(true);
+        try {
+            const reply = await chatCopilot(roomId, {
+                clientId,
+                clientToken,
+                prompt: text,
+                copilotMode: mode,
+                threadVisibility: visibility,
+                language,
+                latestOutput: includeOutput ? latestStderr : '',
+                baseRevision,
+            });
+            setMessages((cur) => [
+                ...cur,
+                {
+                    messageId: `a-${Date.now()}`,
+                    senderRole: 'assistant',
+                    authorName: 'SyncDev Copilot',
+                    visibility: reply.visibility,
+                    copilotMode: reply.copilotMode,
+                    content: reply.content,
+                    proposal: reply.proposal,
+                    modelUsed: reply.modelUsed,
+                },
+            ]);
+        } catch (error) {
+            toast.error(error.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const acceptProposal = async (proposal) => {
+        if (!canEdit) {
+            toast.error('Your room role cannot apply AI edits');
+            return;
+        }
+        try {
+            setLastPrePatchCode(code);
+            const result = await applyAiProposal(roomId, {
+                clientId,
+                clientToken,
+                proposalId: proposal.proposalId,
+                summary: proposal.plan,
+                hunks: proposal.hunks,
+            });
+            onAppliedCode?.(result.code, result.revision);
+            setMessages((cur) =>
+                cur.map((m) =>
+                    m.proposal?.proposalId === proposal.proposalId
+                        ? { ...m, proposal: { ...m.proposal, status: 'applied' } }
+                        : m
+                )
+            );
+            toast.success('AI patch applied with undo snapshot');
+        } catch (error) {
+            if (error.message.toLowerCase().includes('stale') || error.message.toLowerCase().includes('anchor')) {
+                setMessages((cur) =>
+                    cur.map((m) =>
+                        m.proposal?.proposalId === proposal.proposalId
+                            ? { ...m, proposal: { ...m.proposal, stale: true } }
+                            : m
+                    )
+                );
+            }
+            toast.error(error.message);
+        }
+    };
+
+    const runQuickFixChip = async () => {
+        if (!latestStderr) return;
+        setBusy(true);
+        try {
+            const res = await assistCode(roomId, {
+                clientId,
+                clientToken,
+                assistKind: 'fix-chip',
+                language,
+                code,
+                stderr: latestStderr,
+            });
+            setMessages((cur) => [
+                ...cur,
+                {
+                    messageId: `fx-${Date.now()}`,
+                    senderRole: 'assistant',
+                    authorName: 'Fix Chip',
+                    visibility: 'private',
+                    copilotMode: 'edit',
+                    content: res.content,
+                    proposal: res.proposal,
+                    modelUsed: res.modelUsed,
+                },
+            ]);
+        } catch (error) {
+            toast.error(error.message);
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    if (!open) return null;
+
+    return (
+        <>
+            <button
+                type="button"
+                aria-label="Close copilot drawer"
+                tabIndex={-1}
+                className="fixed inset-0 z-40 cursor-default bg-transparent"
+                onClick={onClose}
+            />
+            <aside
+                aria-label="SyncDev Copilot"
+                className="absolute inset-y-0 right-0 z-50 flex w-full max-w-[430px] flex-col border-l border-slate-200 bg-white/98 shadow-[-24px_0_70px_rgba(30,45,70,0.18)] backdrop-blur-xl dark:border-[#26314a] dark:bg-[#070d1f]/98"
+            >
+                <header className="border-b border-slate-200 px-4 py-3 dark:border-[#26314a]">
+                    <div className="flex items-center justify-between gap-2">
+                        <div>
+                            <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                                SyncDev Copilot
+                            </h2>
+                            <p className="text-[10px] font-semibold text-slate-400">
+                                Policy: <span className="text-sync">{aiPolicy}</span> · Role: {currentRole}
+                            </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                            <button
+                                type="button"
+                                onClick={openModelHub}
+                                className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-bold text-slate-600 dark:border-[#2b354f] dark:text-slate-200"
+                            >
+                                Model Hub
+                            </button>
+                            <button
+                                type="button"
+                                onClick={onClose}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-base text-slate-500 dark:border-[#2b354f]"
+                                aria-label="Close copilot"
+                            >
+                                ×
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-white/5">
+                            <button
+                                type="button"
+                                onClick={() => setMode('ask')}
+                                className={`rounded-md px-2.5 py-1 text-[10px] font-bold ${mode === 'ask' ? 'mode-chip' : 'text-slate-500'}`}
+                            >
+                                Ask
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Edit"
+                                disabled={!canEditMode}
+                                title={!canEditMode ? `Disabled by AI policy (${aiPolicy})` : 'Propose anchored edits'}
+                                onClick={() => setMode('edit')}
+                                className={`rounded-md px-2.5 py-1 text-[10px] font-bold disabled:opacity-40 ${mode === 'edit' ? 'mode-chip' : 'text-slate-500'}`}
+                            >
+                                Edit
+                            </button>
+                        </div>
+                        <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-white/5">
+                            <button
+                                type="button"
+                                onClick={() => setVisibility('private')}
+                                className={`rounded-md px-2 py-1 text-[10px] font-bold ${visibility === 'private' ? 'mode-chip' : 'text-slate-500'}`}
+                            >
+                                Private
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setVisibility('shared')}
+                                className={`rounded-md px-2 py-1 text-[10px] font-bold ${visibility === 'shared' ? 'mode-chip' : 'text-slate-500'}`}
+                            >
+                                Shared
+                            </button>
+                        </div>
+                        {onToggleGhost && (
+                            <label className="ml-auto flex items-center gap-1 text-[10px] font-semibold text-slate-500">
+                                <input
+                                    type="checkbox"
+                                    checked={ghostEnabled}
+                                    onChange={onToggleGhost}
+                                    className="accent-emerald-500"
+                                />
+                                Ghost FIM
+                            </label>
+                        )}
+                    </div>
+                </header>
+
+                {showModelHub && (
+                    <section className="border-b border-slate-200 bg-slate-50/80 p-3 text-xs dark:border-[#26314a] dark:bg-white/[0.02] space-y-2">
+                        <div className="flex items-center justify-between">
+                            <strong className="text-[11px] uppercase tracking-wide text-slate-600 dark:text-slate-200">
+                                Model Hub (BYO Keys &amp; Local Policy)
+                            </strong>
+                            {hubConfig?.budget && (
+                                <label className="flex items-center gap-1 text-[10px] font-semibold">
+                                    <input
+                                        type="checkbox"
+                                        checked={hubConfig.budget.localModelsOnly}
+                                        onChange={async (e) => {
+                                            await saveAiBudget(workspaceId, {
+                                                ...hubConfig.budget,
+                                                localModelsOnly: e.target.checked,
+                                            });
+                                            setHubConfig(await getModelHub(workspaceId));
+                                            toast.success('AI data policy updated');
+                                        }}
+                                    />
+                                    Local models only
+                                </label>
+                            )}
+                        </div>
+                        {!workspaceId ? (
+                            <p className="text-[10px] text-slate-400">
+                                Sign in to a workspace on Home to manage BYO model keys and routes.
+                            </p>
+                        ) : (
+                            <>
+                                <div className="grid grid-cols-2 gap-1.5">
+                                    <select
+                                        value={providerDraft.providerType}
+                                        onChange={(e) =>
+                                            setProviderDraft((c) => ({ ...c, providerType: e.target.value }))
+                                        }
+                                        className={inputClass}
+                                    >
+                                        <option value="ollama">Ollama (Local)</option>
+                                        <option value="openai">OpenAI</option>
+                                        <option value="anthropic">Anthropic</option>
+                                        <option value="gemini">Gemini</option>
+                                        <option value="groq">Groq</option>
+                                    </select>
+                                    <input
+                                        type="password"
+                                        placeholder="API key (write-only)"
+                                        value={providerDraft.apiKey}
+                                        onChange={(e) =>
+                                            setProviderDraft((c) => ({ ...c, apiKey: e.target.value }))
+                                        }
+                                        className={inputClass}
+                                    />
+                                </div>
+                                <input
+                                    placeholder="Base URL"
+                                    value={providerDraft.baseUrl}
+                                    onChange={(e) =>
+                                        setProviderDraft((c) => ({ ...c, baseUrl: e.target.value }))
+                                    }
+                                    className={inputClass}
+                                />
+                                <div className="flex gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            const res = await testAiProvider(workspaceId, providerDraft);
+                                            setTestModels(res.models || []);
+                                            toast[res.ok ? 'success' : 'error'](res.message);
+                                        }}
+                                        className="rounded-lg border border-slate-200 px-2.5 py-1 text-[10px] font-bold dark:border-[#2b354f]"
+                                    >
+                                        Test Connection
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            try {
+                                                const saved = await saveAiProvider(workspaceId, providerDraft);
+                                                if (testModels[0]) {
+                                                    await saveAiRoute(workspaceId, {
+                                                        taskRoute: 'chat',
+                                                        providerConnectionId: saved.providerConnectionId,
+                                                        modelId: testModels[0],
+                                                        fallbackOrder: 0,
+                                                    });
+                                                }
+                                                setHubConfig(await getModelHub(workspaceId));
+                                                setProviderDraft((c) => ({ ...c, apiKey: '' }));
+                                                toast.success(`Saved (${saved.maskedKey || 'local'})`);
+                                            } catch (err) {
+                                                toast.error(err.message);
+                                            }
+                                        }}
+                                        className="rounded-lg bg-sync px-2.5 py-1 text-[10px] font-extrabold text-[#062015]"
+                                    >
+                                        Save Provider
+                                    </button>
+                                </div>
+                                {hubConfig?.providers?.length > 0 && (
+                                    <ul className="space-y-1 text-[10px] text-slate-500">
+                                        {hubConfig.providers.map((p) => (
+                                            <li key={p.providerConnectionId} className="flex justify-between">
+                                                <span>{p.displayName} ({p.providerType})</span>
+                                                <span className="font-mono">{p.maskedKey || 'local'}</span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </>
+                        )}
+                    </section>
+                )}
+
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+                    {latestStderr && canEditMode && (
+                        <button
+                            type="button"
+                            onClick={runQuickFixChip}
+                            disabled={busy}
+                            className="w-full rounded-xl border border-violet-400/40 bg-violet-500/10 px-3 py-2 text-left text-[11px] font-bold text-violet-700 dark:text-violet-300"
+                        >
+                            Fix error with AI (`@output`)
+                        </button>
+                    )}
+
+                    {lastPrePatchCode && canEdit && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                onAppliedCode?.(lastPrePatchCode, `undo-${Date.now()}`);
+                                setLastPrePatchCode('');
+                                toast.success('Reverted last AI patch');
+                            }}
+                            className="w-full rounded-lg border border-amber-400/40 bg-amber-400/10 px-2.5 py-1.5 text-[10px] font-bold text-amber-700 dark:text-amber-300"
+                        >
+                            Undo last AI patch
+                        </button>
+                    )}
+
+                    {messages.map((msg) => (
+                        <article
+                            key={msg.messageId}
+                            className={`rounded-xl border p-3 text-xs ${
+                                msg.senderRole === 'user'
+                                    ? 'border-slate-200 bg-slate-50 dark:border-[#29344e] dark:bg-white/[0.03]'
+                                    : 'border-emerald-500/20 bg-emerald-500/[0.04] dark:bg-emerald-500/[0.06]'
+                            }`}
+                        >
+                            <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-slate-400">
+                                <span>{msg.authorName} · {msg.visibility}</span>
+                                {msg.modelUsed && <span className="font-mono">{msg.modelUsed}</span>}
+                            </div>
+                            <p className="whitespace-pre-wrap text-slate-800 dark:text-slate-100">
+                                {msg.content}
+                            </p>
+                            {msg.proposal?.hunks?.length > 0 && (
+                                <div className="mt-2 space-y-2 rounded-lg border border-slate-200 bg-white p-2 dark:border-[#29344e] dark:bg-[#080e20]">
+                                    <div className="flex items-center justify-between text-[10px] font-bold">
+                                        <span>
+                                            Diff ({msg.proposal.hunks.length} hunk{msg.proposal.hunks.length === 1 ? '' : 's'})
+                                        </span>
+                                        {msg.proposal.stale ? (
+                                            <span className="text-amber-500">Stale — regenerate</span>
+                                        ) : msg.proposal.status === 'applied' ? (
+                                            <span className="text-sync">Applied</span>
+                                        ) : (
+                                            canEdit && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => acceptProposal(msg.proposal)}
+                                                    className="rounded bg-sync px-2 py-0.5 text-[10px] font-extrabold text-[#062015]"
+                                                >
+                                                    Accept
+                                                </button>
+                                            )
+                                        )}
+                                    </div>
+                                    {msg.proposal.hunks.map((h, i) => (
+                                        <div key={`${msg.messageId}-h-${i}`} className="font-mono text-[10px]">
+                                            <div className="bg-rose-500/10 p-1 text-rose-700 dark:text-rose-300 whitespace-pre-wrap">
+                                                - {h.originalSnippet}
+                                            </div>
+                                            <div className="bg-emerald-500/10 p-1 text-emerald-700 dark:text-sync whitespace-pre-wrap">
+                                                + {h.replacementSnippet}
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            )}
+                        </article>
+                    ))}
+                </div>
+
+                <form onSubmit={sendChat} className="border-t border-slate-200 p-3 dark:border-[#26314a] space-y-2">
+                    <div className="flex flex-wrap items-center gap-1">
+                        {SLASH_CHIPS.map((cmd) => (
+                            <button
+                                key={cmd}
+                                type="button"
+                                onClick={() => setPrompt((cur) => `${cmd} ${cur}`.trimStart())}
+                                className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-mono text-slate-600 dark:bg-white/5 dark:text-slate-300"
+                            >
+                                {cmd}
+                            </button>
+                        ))}
+                        {latestStderr && (
+                            <label className="ml-auto flex items-center gap-1 text-[10px] text-slate-500">
+                                <input
+                                    type="checkbox"
+                                    checked={includeOutput}
+                                    onChange={(e) => setIncludeOutput(e.target.checked)}
+                                />
+                                @output
+                            </label>
+                        )}
+                    </div>
+                    <div className="flex gap-2">
+                        <input
+                            value={prompt}
+                            onChange={(e) => setPrompt(e.target.value)}
+                            placeholder={mode === 'edit' ? 'Describe the edit to propose...' : 'Ask Copilot about this code...'}
+                            className={inputClass}
+                        />
+                        <button
+                            type="submit"
+                            disabled={busy || !prompt.trim()}
+                            className="rounded-lg bg-sync px-3 py-1.5 text-xs font-extrabold text-[#062015] disabled:opacity-45"
+                        >
+                            {busy ? '...' : 'Send'}
+                        </button>
+                    </div>
+                </form>
+            </aside>
+        </>
+    );
+};
+
+export default CopilotDrawer;

@@ -89,3 +89,88 @@ export const createReportShare = async (roomId, { hostKey = '', ttlHours = 72 } 
             body: JSON.stringify({ hostKey, ttlHours }),
         })
     );
+
+export const listCopilotMessages = async (roomId, { clientId, clientToken }) =>
+    parseJson(
+        await fetch(
+            `/api/rooms/${encodeURIComponent(roomId)}/copilot/messages?clientId=${encodeURIComponent(clientId)}&clientToken=${encodeURIComponent(clientToken)}`,
+            { credentials: 'same-origin' }
+        )
+    );
+
+export const chatCopilot = async (roomId, payload) =>
+    parseJson(
+        await fetch(`/api/rooms/${encodeURIComponent(roomId)}/copilot/chat`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const assistCode = async (roomId, payload) =>
+    parseJson(
+        await fetch(`/api/rooms/${encodeURIComponent(roomId)}/copilot/assist`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const applyAiProposal = async (roomId, payload) =>
+    parseJson(
+        await fetch(`/api/rooms/${encodeURIComponent(roomId)}/copilot/apply`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const getModelHub = async (workspaceId) =>
+    parseJson(
+        await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/ai`, {
+            credentials: 'same-origin',
+        })
+    );
+
+export const saveAiProvider = async (workspaceId, payload) =>
+    parseJson(
+        await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/ai/providers`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const testAiProvider = async (workspaceId, payload) =>
+    parseJson(
+        await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/ai/providers/test`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const saveAiRoute = async (workspaceId, payload) =>
+    parseJson(
+        await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/ai/routes`, {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const saveAiBudget = async (workspaceId, payload) =>
+    parseJson(
+        await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/ai/budget`, {
+            method: 'PUT',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );

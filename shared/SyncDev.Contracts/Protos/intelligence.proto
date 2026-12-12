@@ -8,6 +8,14 @@ service IntelligenceGrpc {
   rpc Chat (CopilotChatRequest) returns (stream CopilotChatChunk);
   rpc Assist (EditorAssistRequest) returns (EditorAssistResponse);
   rpc StartRun (StartAiRunRequest) returns (StartAiRunResponse);
+  rpc ListModelHub (WorkspaceScopeRequest) returns (ModelHubConfigResponse);
+  rpc SaveProvider (SaveProviderRequest) returns (ProviderSummary);
+  rpc DeleteProvider (DeleteProviderRequest) returns (OperationAck);
+  rpc TestProvider (TestProviderRequest) returns (TestProviderResponse);
+  rpc SaveModelRoute (SaveModelRouteRequest) returns (OperationAck);
+  rpc SaveBudget (SaveBudgetRequest) returns (OperationAck);
+  rpc ListThreadMessages (ThreadQueryRequest) returns (ThreadMessagesResponse);
+  rpc UpdateProposalStatus (UpdateProposalStatusRequest) returns (OperationAck);
 }
 
 message CopilotChatRequest {
@@ -24,6 +32,10 @@ message CopilotChatRequest {
   string base_revision = 11;
   string selection = 12;
   string latest_output = 13;
+  string workspace_id = 14;
+  string thread_visibility = 15; // private | shared
+  string author_name = 16;
+  string user_id = 17;
 }
 
 message CopilotChatChunk {
@@ -45,6 +57,7 @@ message EditorAssistRequest {
   int32 cursor_column = 8;
   string prompt = 9;
   string stderr = 10;
+  string workspace_id = 11;
 }
 
 message EditorAssistResponse {
@@ -66,4 +79,124 @@ message StartAiRunRequest {
 message StartAiRunResponse {
   string ai_run_id = 1;
   string status = 2;
+}
+
+message WorkspaceScopeRequest {
+  string workspace_id = 1;
+  string owner_user_id = 2;
+}
+
+message ProviderSummary {
+  string provider_connection_id = 1;
+  string workspace_id = 2;
+  string provider_type = 3; // ollama | openai | anthropic | gemini | groq | azure-openai | openai-compatible
+  string display_name = 4;
+  string base_url = 5;
+  string masked_key = 6;
+  bool is_local = 7;
+  bool enabled = 8;
+  string scope = 9; // workspace | personal
+}
+
+message SaveProviderRequest {
+  string workspace_id = 1;
+  string owner_user_id = 2;
+  string provider_type = 3;
+  string display_name = 4;
+  string base_url = 5;
+  string api_key = 6;
+  bool enabled = 7;
+  string scope = 8;
+}
+
+message DeleteProviderRequest {
+  string workspace_id = 1;
+  string provider_connection_id = 2;
+}
+
+message TestProviderRequest {
+  string workspace_id = 1;
+  string provider_type = 2;
+  string base_url = 3;
+  string api_key = 4;
+  string provider_connection_id = 5;
+}
+
+message TestProviderResponse {
+  bool ok = 1;
+  string message = 2;
+  repeated string models = 3;
+}
+
+message ModelRouteDto {
+  string task_route = 1; // completion | chat | edit | agent
+  string provider_connection_id = 2;
+  string model_id = 3;
+  int32 fallback_order = 4;
+}
+
+message SaveModelRouteRequest {
+  string workspace_id = 1;
+  string task_route = 2;
+  string provider_connection_id = 3;
+  string model_id = 4;
+  int32 fallback_order = 5;
+}
+
+message AiBudgetDto {
+  int64 monthly_token_cap = 1;
+  int64 room_token_cap = 2;
+  int64 monthly_tokens_used = 3;
+  bool enforce_hard_stop = 4;
+  bool local_models_only = 5;
+}
+
+message SaveBudgetRequest {
+  string workspace_id = 1;
+  int64 monthly_token_cap = 2;
+  int64 room_token_cap = 3;
+  bool enforce_hard_stop = 4;
+  bool local_models_only = 5;
+}
+
+message ModelHubConfigResponse {
+  repeated ProviderSummary providers = 1;
+  repeated ModelRouteDto routes = 2;
+  AiBudgetDto budget = 3;
+}
+
+message ThreadQueryRequest {
+  string room_id = 1;
+  string client_id = 2;
+  string caller_role = 3;
+}
+
+message CopilotMessageDto {
+  string message_id = 1;
+  string thread_id = 2;
+  string visibility = 3;
+  string sender_role = 4;
+  string author_name = 5;
+  string copilot_mode = 6;
+  string content = 7;
+  string proposal_json = 8;
+  string model_used = 9;
+  string prompt_version = 10;
+  string created_at_utc = 11;
+}
+
+message ThreadMessagesResponse {
+  repeated CopilotMessageDto messages = 1;
+}
+
+message UpdateProposalStatusRequest {
+  string proposal_id = 1;
+  string room_id = 2;
+  string status = 3; // applied | rejected | stale
+  string actor_id = 4;
+}
+
+message OperationAck {
+  bool ok = 1;
+  string message = 2;
 }

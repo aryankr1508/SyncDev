@@ -1,6 +1,8 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
+import ACTIONS from '../Actions';
+import CopilotDrawer from '../components/CopilotDrawer';
 import Editor from '../components/Editor';
 import EditorStatusBar from '../components/EditorStatusBar';
 import RoomSidebar from '../components/RoomSidebar';
@@ -26,6 +28,7 @@ import {
     getRememberedRoomSession,
 } from '../utils/roomSession';
 import { PREVIEW_LANGUAGES } from '../utils/codeRunner';
+import { applyAiProposal, assistCode } from '../utils/productApi';
 import { useCodeExecution } from '../hooks/useCodeExecution';
 import { downloadSessionReport } from '../utils/sessionReport';
 
@@ -59,6 +62,12 @@ const EditorPage = () => {
         open: false,
         tab: 'timeline',
     });
+    const [copilotOpen, setCopilotOpen] = useState(false);
+    const [copilotInitialPrompt, setCopilotInitialPrompt] = useState('');
+    const [ghostEnabled, setGhostEnabled] = useState(false);
+    const [ghostSuggestion, setGhostSuggestion] = useState('');
+    const [inlineEditOpen, setInlineEditOpen] = useState(false);
+    const [inlineEditPrompt, setInlineEditPrompt] = useState('');
     const execution = useCodeExecution();
     const currentRole = session.currentUserRole || 'participant';
     const experience = getModeExperience(session.mode);
@@ -108,6 +117,82 @@ const EditorPage = () => {
     const leaveRoom = () => {
         forgetRoomUser(roomId);
         navigate('/');
+    };
+
+    useEffect(() => {
+        const onKeyDown = (event) => {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' && !isReadOnly) {
+                event.preventDefault();
+                setInlineEditOpen((cur) => !cur);
+            } else if (event.key === 'Escape') {
+                setGhostSuggestion('');
+                setInlineEditOpen(false);
+            }
+        };
+        window.addEventListener('keydown', onKeyDown);
+        return () => window.removeEventListener('keydown', onKeyDown);
+    }, [isReadOnly]);
+
+    useEffect(() => {
+        if (!ghostEnabled || isReadOnly || !source.trim() || !socket?.id || !roomSession?.clientToken) {
+            setGhostSuggestion('');
+            return undefined;
+        }
+        const timer = window.setTimeout(() => {
+            assistCode(roomId, {
+                clientId: socket.id,
+                clientToken: roomSession.clientToken,
+                assistKind: 'completion',
+                language: effectiveLanguage,
+                code: source,
+                cursorLine: cursor.line,
+                cursorColumn: cursor.column,
+            })
+                .then((res) => setGhostSuggestion((res.content || '').trim()))
+                .catch(() => undefined);
+        }, 300);
+        return () => window.clearTimeout(timer);
+    }, [ghostEnabled, isReadOnly, source, cursor.line, cursor.column, effectiveLanguage, roomId, socket?.id, roomSession?.clientToken]);
+
+    const applyUpdatedCode = (nextCode, nextRevision) => {
+        codeRef.current = nextCode;
+        revisionRef.current = nextRevision;
+        setSource(nextCode);
+        socket?.notify?.(ACTIONS.CODE_CHANGE, { code: nextCode, revision: nextRevision });
+    };
+
+    const submitInlineEdit = async (event) => {
+        event.preventDefault();
+        if (!inlineEditPrompt.trim() || !socket?.id) return;
+        try {
+            const res = await assistCode(roomId, {
+                clientId: socket.id,
+                clientToken: roomSession?.clientToken,
+                assistKind: 'inline-edit',
+                language: effectiveLanguage,
+                code: codeRef.current,
+                cursorLine: cursor.line,
+                cursorColumn: cursor.column,
+                prompt: inlineEditPrompt.trim(),
+            });
+            if (res.proposal?.hunks?.length) {
+                const applied = await applyAiProposal(roomId, {
+                    clientId: socket.id,
+                    clientToken: roomSession?.clientToken,
+                    proposalId: res.proposal.proposalId,
+                    summary: res.proposal.plan,
+                    hunks: res.proposal.hunks,
+                });
+                applyUpdatedCode(applied.code, applied.revision);
+                toast.success('Inline AI edit applied');
+            } else {
+                toast(res.content || 'No edit hunks proposed');
+            }
+            setInlineEditOpen(false);
+            setInlineEditPrompt('');
+        } catch (error) {
+            toast.error(error.message);
+        }
     };
 
     const changeLanguage = (event) => {
@@ -257,10 +342,68 @@ const EditorPage = () => {
                         onOpenSettings={() =>
                             toggleSessionPanel('settings')
                         }
+                        onOpenCopilot={() => {
+                            setSessionPanel((cur) => ({ ...cur, open: false }));
+                            setCopilotOpen((cur) => !cur);
+                        }}
+                        copilotOpen={copilotOpen}
+                        aiPolicy={session.aiPolicy || 'hints-only'}
                         eventCount={session.events.length}
                         currentRole={currentRole}
                         mode={session.mode}
                     />
+                    {inlineEditOpen && (
+                        <form
+                            onSubmit={submitInlineEdit}
+                            className="mx-3 mb-3 flex items-center gap-2 rounded-xl border border-sync/40 bg-white px-3 py-2 shadow-lg dark:border-sync/30 dark:bg-[#0a1024] sm:mx-5"
+                        >
+                            <input
+                                autoFocus
+                                value={inlineEditPrompt}
+                                onChange={(e) => setInlineEditPrompt(e.target.value)}
+                                placeholder="Inline edit (Ctrl+K) — e.g. add memoization"
+                                className="flex-1 bg-transparent text-xs text-slate-800 outline-none dark:text-white"
+                            />
+                            <button
+                                type="submit"
+                                className="rounded-lg bg-sync px-2.5 py-1 text-[10px] font-extrabold text-[#062015]"
+                            >
+                                Apply
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setInlineEditOpen(false)}
+                                className="text-xs text-slate-400"
+                            >
+                                Esc
+                            </button>
+                        </form>
+                    )}
+                    {ghostSuggestion && (
+                        <div className="mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] text-slate-600 dark:border-[#29344e] dark:bg-[#0a1024] dark:text-slate-300 sm:mx-5">
+                            <span className="truncate">Ghost FIM: {ghostSuggestion}</span>
+                            <div className="flex shrink-0 gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const next = `${codeRef.current}\n${ghostSuggestion}`;
+                                        applyUpdatedCode(next, `fim-${Date.now()}`);
+                                        setGhostSuggestion('');
+                                    }}
+                                    className="rounded bg-sync px-2 py-0.5 text-[10px] font-bold text-[#062015]"
+                                >
+                                    Tab · Accept
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setGhostSuggestion('')}
+                                    className="text-[10px] text-slate-400"
+                                >
+                                    Dismiss
+                                </button>
+                            </div>
+                        </div>
+                    )}
 
                     <div
                         ref={editorFrameRef}
@@ -344,9 +487,32 @@ const EditorPage = () => {
                         onRun={runCode}
                         onStop={execution.stop}
                         onCopy={() => toast.success('Output copied')}
+                        onFixError={(stderrText) => {
+                            setCopilotInitialPrompt(`/fix ${stderrText.slice(0, 200)}`);
+                            setCopilotOpen(true);
+                        }}
                         canRun={!isReadOnly}
                         title={experience.outputTitle}
                         runLabel={experience.runLabel}
+                    />
+                    <CopilotDrawer
+                        open={copilotOpen}
+                        onClose={() => setCopilotOpen(false)}
+                        roomId={roomId}
+                        clientId={socket?.id || ''}
+                        clientToken={roomSession?.clientToken || ''}
+                        currentRole={currentRole}
+                        aiPolicy={session.aiPolicy || 'hints-only'}
+                        language={effectiveLanguage}
+                        code={source}
+                        baseRevision={revisionRef.current}
+                        latestStderr={execution.state.stderr || ''}
+                        canEdit={!isReadOnly}
+                        onAppliedCode={applyUpdatedCode}
+                        ghostEnabled={ghostEnabled}
+                        onToggleGhost={() => setGhostEnabled((cur) => !cur)}
+                        initialPrompt={copilotInitialPrompt}
+                        socket={socket}
                     />
 
                     <SessionLabPanel

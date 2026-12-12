@@ -33,6 +33,83 @@ public sealed class RoomSyncService
         return await BuildRoomStateAsync(roomId, client, cancellationToken);
     }
 
+    public async Task<(RoomEntity Room, RoomClientEntity Client)> AuthenticateRoomMemberAsync(
+        string roomId,
+        string clientId,
+        string clientToken,
+        CancellationToken cancellationToken)
+    {
+        var room = await GetActiveRoomAsync(roomId, cancellationToken)
+            ?? throw new RoomSyncException(StatusCodes.Status404NotFound, "This room does not exist or has expired.");
+        var client = await AuthenticateClientAsync(roomId, clientId, clientToken, cancellationToken);
+        return (room, client);
+    }
+
+    public async Task<(RoomStateDto State, int? AnchoredLine)> ApplyAiPatchAsync(
+        string roomId,
+        string clientId,
+        string clientToken,
+        string proposalId,
+        IReadOnlyList<EditHunk> hunks,
+        string? summary,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        var (room, client) = await AuthenticateRoomMemberAsync(roomId, clientId, clientToken, cancellationToken);
+        if (!CanClientEdit(client.Role, room.EditPolicy))
+        {
+            throw new RoomSyncException(StatusCodes.Status403Forbidden, "Your role cannot modify code in this room.");
+        }
+
+        if (hunks.Count == 0)
+        {
+            throw new RoomSyncException(StatusCodes.Status400BadRequest, "At least one edit hunk is required.");
+        }
+
+        var prePatchCode = room.Code;
+        var applyResult = SnippetAnchor.TryApplyHunks(prePatchCode, hunks);
+        if (!applyResult.Applied)
+        {
+            throw new RoomSyncException(
+                StatusCodes.Status409Conflict,
+                applyResult.Error ?? "Proposal is stale and could not be anchored.");
+        }
+
+        if (applyResult.UpdatedCode.Length > SessionLimits.CodeMaxLength)
+        {
+            throw new RoomSyncException(StatusCodes.Status400BadRequest, "Patched code exceeds maximum allowed length.");
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        var nextRevision = $"ai-{now.ToUnixTimeMilliseconds()}-{Guid.NewGuid().ToString("N")[..6]}";
+        room.Code = applyResult.UpdatedCode;
+        room.Revision = nextRevision;
+        room.AuthorId = client.ClientId;
+        room.UpdatedAt = now;
+        room.ExpiresAt = RoomPolicies.CreateExpiry(now);
+
+        await AppendEventWithOutboxAsync(
+            room,
+            "ai-patch",
+            nextRevision,
+            client,
+            RoomPolicies.SnapshotCode(prePatchCode),
+            new
+            {
+                proposalId,
+                hunkCount = hunks.Count,
+                anchoredLine = applyResult.AnchoredStartLine,
+                summary = Truncate(summary, 300),
+            },
+            $"ai-{proposalId}-{nextRevision}",
+            correlationId,
+            cancellationToken);
+
+        await _db.SaveChangesAsync(cancellationToken);
+        var state = await BuildRoomStateAsync(roomId, client, cancellationToken);
+        return (state, applyResult.AnchoredStartLine);
+    }
+
     public async Task<object> ExecuteActionAsync(
         RoomSyncPostRequest request,
         string correlationId,

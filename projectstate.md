@@ -6,9 +6,9 @@
 
 ## 1. Status
 
-- **Current Phase:** Phase 4 — Product Core (**COMPLETE**)
+- **Current Phase:** Phase 5 — Intelligence + Copilot (**COMPLETE**)
 - **Active Branch:** `Aryan/dotnet10-platform`
-- **Production Stack:** Unified .NET 10 platform (`SyncDev.Gateway` serving the Vite-built React SPA, OIDC/Cookie accounts, Multi-tenant Workspaces + Problem Library, SignalR `/hubs/room`, REST + Razor Shareable Reports, `SyncDev.Execution` gRPC + Piston, `SyncDev.Integrations` / `Intelligence` / `Knowledge`).
+- **Production Stack:** Unified .NET 10 platform (`SyncDev.Gateway` serving Vite React SPA, OIDC/Cookie accounts, Multi-tenant Workspaces + Problem Library, SignalR `/hubs/room`, REST + Razor Shareable Reports, Copilot & Model Hub APIs; `SyncDev.Intelligence` gRPC + Model Hub + `Microsoft.Extensions.AI` router; `SyncDev.Execution` gRPC + Piston; `SyncDev.Integrations` / `Knowledge`).
 - **Canonical Plan:** [plan.md](plan.md) (SyncDev v3 — .NET 10 Microservices + Kafka/Redpanda + gRPC + SignalR + AI/RAG/MCP; §11 SaaS/Embedded/Self-Hosted architecture)
 
 ---
@@ -16,23 +16,22 @@
 ## 2. Architecture Snapshot
 
 - **Runtime & Build:** `.NET SDK 10.0.405`, `SyncDev.slnx`, CPM (`Directory.Packages.props`), lockfiles (`--locked-mode`), strict analyzers (`TreatWarningsAsErrors=true`), Node.js 20 + Vite `6.4.6` + Vitest `3.2.7`.
-- **Accounts, Workspaces & SaaS Foundations (Phase 4):**
-  - Cookie authentication (`SyncDev.Auth`, `HttpOnly`, `SameSite=Lax`, `401` on API calls) + optional OpenID Connect (`Auth:Oidc:*`) + dev/local sign-in (`POST /api/auth/dev-login` gated by Development or `Auth:AllowLocalDevLogin`).
-  - Workspaces (`workspaces`, `workspace_members`) with plan tiers (`Free`, `Pro`, `Team`, `Enterprise`, `Platform`) enforced via `PlanCatalog` quotas.
-  - Tenant isolation: `ITenantAccessor` (`ScopedTenantAccessor`) + EF Core global query filters on `ProblemEntity`, `ProblemFileEntity`, and `ProblemTestEntity` scoped to `CurrentWorkspaceId`.
-  - Problem Library (`problems`, `problem_files`, `problem_tests`): workspace-authored problems with visible & hidden tests and starter code; `launch-room` seeds a live `RoomEntity` and `RoomTestEntity` set with unguessable `hostKey`/`clientToken`.
-  - Host Scorecards & Signed Reports: `ScorecardEntity` (1-5 ratings, recommendation, cited replay event IDs, sign-off) + `ReportShareEntity` (SHA-256 `SecretHasher` token hash, expiring TTL) rendered at `GET /reports/{roomId}` (`Views/Reports/RoomReport.cshtml`, print/PDF friendly, zero raw hidden-test exposure).
-- **Frontend Delivery & UI (`src/`):** `WorkspaceHubBar` on `Home.js` (sign-in + Problem Library + Start Room), enhanced `SessionLabPanel.js` (`TimelineTab` auto-play replay scrubber + event-type filter pills; `ReportTab` Host Evaluation Scorecard + signed report share link).
+- **AI Intelligence & Copilot Stack (Phase 5):**
+  - **`SyncDev.Intelligence` (`ai` schema):** `IntelligenceDbContext` (`provider_connections`, `model_routes`, `budgets`, `usage_ledger`, `copilot_threads`, `copilot_messages`, `ai_proposals`, `ai_runs`, `ai_run_steps`, `inbox_messages`) with `InitialIntelligenceSchema` migration and `IntelligencePostgresInboxStore`.
+  - **Key Encryption & SSRF Guard:** `ApiKeyProtector` wraps ASP.NET Core `IDataProtectionProvider` for at-rest key encryption + write-only `MaskKey` (`sk-…abcd`). `SsrfUrlGuard` enforces HTTPS, DNS IP resolution, and RFC1918/loopback/link-local/CGNAT rejection (permitting HTTP only for allowlisted self-hosted Ollama hosts).
+  - **Model Hub & Router:** `DefaultProviderAdapter` (`Microsoft.Extensions.AI` via `OllamaSharp 5.5.2`, `OpenAI 2.15.0` / compatible endpoints for Groq/Gemini/Azure OpenAI, and Anthropic Messages API) orchestrated by `ModelRouterService` (ordered fallback chain, `LocalModelsOnly` hard gate, monthly/room token budget caps, `UsageLedger`, GenAI `ActivitySource("SyncDev.Intelligence")` spans).
+  - **Copilot & Snippet Anchoring:** Versioned prompt templates (`Prompts/*.md`), untrusted delimiter wrapping (`<syncdev_untrusted_code>` / `<syncdev_untrusted_output>`), `RoomPolicies.CanUseCopilotMode` enforcement (`hints-only` blocks Edit/Agent for non-hosts), and `SnippetAnchor.TryApplyHunks` (`SyncDev.Domain.Primitives`) anchoring `originalSnippet` cleanly across shifted lines with conflict (`409` stale) detection and pre-patch `ai-patch` undo snapshots.
+  - **Frontend AI UX (`src/`):** `CopilotDrawer.js` (`[Ask | Edit]`, `[Private | Shared]` over SignalR `copilot-update`, slash chips, Model Hub settings, diff hunk `[Accept]` + undo), `Ctrl+K` inline edit bar, 300ms Ghost FIM suggestion (`Tab` accept / `Esc` dismiss), and `OutputPanel` `Fix with AI` chip.
 
 ---
 
 ## 3. File Map
 
-- **Shared Primitives:** `shared/SyncDev.Domain.Primitives/` (`SessionLimits`, `RoomEnums`, `RoomPolicies`, `SecretHasher`, `WorkspacePlans`)
-- **Gateway Data & Migrations:** `services/SyncDev.Gateway/Data/` (`CoreDbContext`, `ITenantAccessor`, migrations `InitialCoreSchema` & `AddProductCoreSchema`, entities: `Room*`, `OutboxMessageEntity`, `UserEntity`, `Workspace*`, `Problem*`, `ScorecardEntity`, `ReportShareEntity`)
-- **Gateway Controllers & Services:** `AuthController`, `WorkspacesController`, `ProblemsController`, `ScorecardsController`, `ReportsController` (`Views/Reports/RoomReport.cshtml`), `RoomSyncController`, `ExecuteController`, `ReplayController`, `PlatformController`, `WorkspaceContextService`, `RoomSyncService`
-- **Frontend UI & Helpers:** `src/utils/productApi.js` (+ `.test.js`), `src/components/WorkspaceHubBar.js`, `src/components/SessionLabPanel.js`, `src/Pages/Home.js`, `src/Pages/EditorPage.js`, `src/utils/signalrRoomTransport.js` (+ `.test.js`)
-- **Tests:** `src/**/*.test.js` (17 Vitest files, 64 tests); `tests/SyncDev.UnitTests/` (39 tests incl. `ProductCoreTests`); `tests/SyncDev.IntegrationTests/` (4 Testcontainers Postgres + Redpanda tests).
+- **Shared Primitives & Contracts:** `shared/SyncDev.Domain.Primitives/` (`SessionLimits`, `RoomEnums`, `RoomPolicies`, `SecretHasher`, `WorkspacePlans`, `SnippetAnchor`), `shared/SyncDev.Contracts/Protos/intelligence.proto`
+- **Intelligence Service (`services/SyncDev.Intelligence/`):** `Program.cs`, `Data/IntelligenceDbContext.cs` (`InitialIntelligenceSchema`, `IntelligencePostgresInboxStore`, `Data/Entities/*`), `Security/` (`ApiKeyProtector`, `SsrfUrlGuard`), `Services/` (`PromptCatalog`, `ModelProviderAdapter`, `ModelRouterService`, `IntelligenceGrpcService`), `Prompts/*.md`
+- **Gateway Extensions (`services/SyncDev.Gateway/`):** `Program.cs`, `appsettings.json`, `Services/RoomSyncService.cs` (`ApplyAiPatchAsync`, `AuthenticateRoomMemberAsync`), `Controllers/` (`CopilotController`, `ModelHubController` + Phase 1–4 controllers)
+- **Frontend UI (`src/`):** `src/components/CopilotDrawer.js` (+ `.test.js`), `src/components/WorkspaceHeader.js`, `src/components/OutputPanel.js`, `src/Pages/EditorPage.js`, `src/utils/productApi.js`, `src/utils/signalrRoomTransport.js`
+- **Tests:** `src/**/*.test.js` (18 Vitest files, 66 tests); `tests/SyncDev.UnitTests/` (46 tests incl. `IntelligenceAndCopilotTests`); `tests/SyncDev.IntegrationTests/` (5 Testcontainers Postgres + Redpanda tests incl. `IntelligencePostgresIntegrationTests`).
 
 ---
 
@@ -40,42 +39,46 @@
 
 | ID | Decision | Alternatives Considered | Why Chosen | Files |
 | :--- | :--- | :--- | :--- | :--- |
-| **ADR-001..019** | *(Phases 0–3: 5-service boundaries, Kafka+Outbox+Inbox, gRPC, schema-per-service Postgres, Piston isolation, SHA-256 server evals, trusted `ForwardedHeaders`, Vite 6 SPA into `Gateway/wwwroot`, `$0/month` Caddy+Compose `--migrate-only` stack)* | — | — | `plan.md`, `deploy/`, `Program.cs` |
-| **ADR-020** | Scoped `ITenantAccessor` + EF Core global query filters on `Problem*` entities; `RoomEntity.WorkspaceId` & `ProblemId` kept nullable | Separate database per tenant; mandatory workspace auth for all rooms | Preserves zero-friction anonymous rooms while strictly enforcing tenant isolation on workspace problem assets | `CoreDbContext.cs`, `ITenantAccessor.cs`, `ProblemsController.cs` |
-| **ADR-021** | Cookie + optional OIDC auth with `AuthController.DevLogin` returning freshly built authenticated user payload directly | JWT bearer tokens in `localStorage`; redirecting unauthenticated `/api/*` calls to HTML login | Keeps session cookies `HttpOnly` + CSRF-safe (`SameSite=Lax`), supports enterprise OIDC cleanly, and avoids browser token XSS exposure | `Program.cs`, `AuthController.cs` |
-| **ADR-022** | Server-rendered Razor `RoomReport.cshtml` authorized via host key, workspace membership, or `SecretHasher.FixedTimeEquals` share token | Client-only React report generation or unauthenticated public report URLs | Guarantees hidden test inputs/expected outputs stay stripped server-side and enables clean browser print/PDF export | `ReportsController.cs`, `RoomReport.cshtml`, `ScorecardsController.cs` |
+| **ADR-001..022** | *(Phases 0–4: 5-service boundaries, Kafka+Outbox+Inbox, gRPC, schema isolation, Piston, SHA-256 evals, Vite SPA into `Gateway/wwwroot`, `$0/month` Compose `--migrate-only`, Cookie/OIDC auth, tenant `ITenantAccessor`, Razor reports)* | — | — | `plan.md`, `Gateway/` |
+| **ADR-023** | Gateway remains public entry point enforcing role/`ai_policy` & `SnippetAnchor` patch commits (`ai-patch` + pre-patch snapshot), calling `SyncDev.Intelligence` over gRPC (`http://syncdev-intelligence`) | Direct browser calls to `Intelligence` or letting LLM responses write room state directly | Keeps auth, rate limits, room locking, SignalR broadcasts, and untrusted code boundaries enforced in one place with atomic undo history | `CopilotController.cs`, `RoomSyncService.cs`, `Program.cs` |
+| **ADR-024** | Envelope-encrypt BYO API keys with ASP.NET Data Protection (`ApiKeyProtector`) and validate URLs with DNS-resolving `SsrfUrlGuard` before outbound calls | Storing keys in plaintext/env vars or trusting unvalidated custom URLs | Supports multi-tenant SaaS & self-hosted Ollama securely while blocking SSRF to cloud metadata / private RFC1918 networks | `ApiKeyProtector.cs`, `SsrfUrlGuard.cs` |
+| **ADR-025** | Versioned `.md` prompts (`PromptCatalog`) + explicit `<syncdev_untrusted_*>` delimiters + `ModelRouterService` fallback chain with hard `LocalModelsOnly` & token budget enforcement | Hardcoded string prompts or direct provider SDK calls per feature | Centralizes prompt injection boundaries, GenAI OTel tracing, token cost governance, and seamless cloud-to-Ollama failover | `PromptCatalog.cs`, `ModelRouterService.cs` |
 
 ---
 
 ## 5. Active Contracts & Limits
 
-- **Auth & Workspaces:** `GET /api/auth/me`, `GET /api/auth/login/oidc`, `POST /api/auth/dev-login`, `POST /api/auth/logout`, `GET/POST /api/workspaces`, `GET /api/workspaces/{workspaceId}`
-- **Problems:** `GET/POST /api/problems?workspaceId=...`, `GET/DELETE /api/problems/{problemId}?workspaceId=...`, `POST /api/problems/{problemId}/launch-room?workspaceId=...`
-- **Scorecards & Reports:** `GET/PUT /api/rooms/{roomId}/scorecard`, `POST /api/rooms/{roomId}/report-share`, `GET /reports/{roomId}?token=...`
-- **Room & Execution:** `/api/room-sync`, `/hubs/room`, `POST /api/execute`, `POST /api/rooms/{roomId}/evaluate`, `GET /api/rooms/{roomId}/replay`, `ExecutionGrpc`
+- **Gateway AI & Model Hub REST:**
+  - `GET /api/rooms/{roomId}/copilot/messages`, `POST /api/rooms/{roomId}/copilot/chat`, `POST /api/rooms/{roomId}/copilot/assist`, `POST /api/rooms/{roomId}/copilot/apply`
+  - `GET /api/workspaces/{workspaceId}/ai`, `POST/DELETE /api/workspaces/{workspaceId}/ai/providers`, `POST /api/workspaces/{workspaceId}/ai/providers/test`, `PUT /api/workspaces/{workspaceId}/ai/routes`, `PUT /api/workspaces/{workspaceId}/ai/budget`
+- **SignalR:** `copilot-update` (shared room thread events), `code-change` (`origin: "+ai-apply"`), `session-state`
+- **Intelligence gRPC (`IntelligenceGrpc`):** `Chat` (streaming), `Assist`, `ListModelHub`, `SaveProvider`, `DeleteProvider`, `TestProvider`, `SaveModelRoute`, `SaveBudget`, `ListThreadMessages`, `UpdateProposalStatus`
+- **Database Schemas:** `core`, `execution`, `integrations`, `ai`
 
 ---
 
 ## 6. Security & Mode Invariants
 
-1. **Hidden tests (`is_hidden = true`)** never reach non-hosts via REST, SignalR, evaluation responses, Razor reports, LLM prompts, RAG chunks, MCP tools, Kafka payloads, or logs.
-2. **Cross-tenant isolation:** Workspace endpoints require `WorkspaceMembers` membership check plus EF global query filter on `WorkspaceId`.
-3. **Shareable report tokens** store only SHA-256 hashes, expire within `RoomRetentionDays` (7 days max), and are verified with `CryptographicOperations.FixedTimeEquals`.
-4. **No secrets in repo:** `.env`, real OIDC secrets, and local `deep-research-report.md` stay untracked/excluded.
+1. **Hidden tests (`is_hidden = true`)** never reach non-hosts or AI prompts/proposals/RAG chunks/logs.
+2. **AI never writes code directly:** structured proposals require `canEdit(role, editPolicy)` + explicit user acceptance + `SnippetAnchor` verification (`409 Conflict` if stale).
+3. **BYO keys are write-only:** stored via `ApiKeyProtector`, masked (`sk-…xxxx`) on read, never logged or emitted to Kafka/OTel.
+4. **SSRF & Data Policy:** `SsrfUrlGuard` blocks private/metadata IPs; `LocalModelsOnly` hard-refuses all non-local routes.
+5. **Interview `hints-only` policy:** blocks `Edit` / `Agent` / `inline-edit` / `fix-chip` for non-hosts and forces `copilot-hints-only.v1`.
 
 ---
 
 ## 7. Verification & Caveats
 
-- **`npm run verify` (`vitest run && vite build`):** **PASS** (`17 test files, 64 passed`; 499 modules built into `services/SyncDev.Gateway/wwwroot`).
+- **`npm run verify` (`vitest run && vite build`):** **PASS** (`18 test files, 66 passed`; 500 modules built into `services/SyncDev.Gateway/wwwroot`).
 - **`dotnet build SyncDev.slnx --no-restore -c Release --disable-build-servers`:** **PASS** (12 projects, 0 Warnings, 0 Errors).
-- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"`:** **PASS** (`39 passed, 0 failed, 0 skipped`).
-- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category=Integration"`:** **PASS** (`4 passed, 0 failed` — Testcontainers Postgres w/ `AddProductCoreSchema` + Redpanda).
+- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"`:** **PASS** (`46 passed, 0 failed, 0 skipped` incl. `IntelligenceAndCopilotTests`).
+- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category=Integration"`:** **PASS** (`5 passed, 0 failed` incl. `IntelligencePostgresIntegrationTests`).
+- **`docker compose -f deploy/compose.yaml config --quiet`:** **PASS**.
 
 ---
 
 ## 8. Next Step
 
-Begin **Phase 5 — Intelligence + Copilot**:
-- Implement `SyncDev.Intelligence` (`ai` schema + EF Core `IntelligenceDbContext`, ASP.NET Data Protection key encryption + write-only masks, SSRF DNS/IP guard on BYO base URLs, `Microsoft.Extensions.AI` model router + fallback chain for Ollama / OpenAI / Anthropic / Gemini / Groq / Azure OpenAI + usage ledger/budgets).
-- Expose gRPC (`IntelligenceGrpc`: Chat Ask, Structured Edit anchored by `originalSnippet`, FIM ghost completion, Ctrl+K inline edit, Fix chip) + Gateway YARP/SignalR Copilot drawer (`Ask | Edit`, private/shared threads, per-hunk Accept/Reject with `baseRevision` conflict handling, `+ai-apply` undo, `ai_policy` role gating, OpenTelemetry GenAI attributes, and initial evals).
+Begin **Phase 6 — Knowledge Service (RAG)**:
+- Implement `SyncDev.Knowledge` (`knowledge` schema + EF Core `KnowledgeDbContext` with `Pgvector.EntityFrameworkCore`, `vector(768)` HNSW cosine index + PostgreSQL `tsvector` GIN full-text index).
+- Heading-aware markdown & symbol-aware code chunker, ingestion pipeline (via Kafka `room.events` / API uploads with file validation outside web root — never indexing hidden tests!), hybrid Reciprocal Rank Fusion (RRF) search with **SQL-level `workspace_id` / `visibility` / `scope` security filters BEFORE ranking**, `KnowledgeGrpc` RPCs, `@docs` citation integration in Copilot Ask mode, and Knowledge Base UI.

@@ -12,6 +12,9 @@ const WorkspaceHeader = ({
     sessionOpen,
     activeSessionTab,
     onOpenSettings,
+    onOpenCopilot,
+    copilotOpen = false,
+    aiPolicy = 'hints-only',
     eventCount = 0,
     currentRole = 'participant',
     mode = 'interview',
@@ -81,6 +84,21 @@ const WorkspaceHeader = ({
                             : experience.liveStatus}
                     </div>
                     <ThemeToggle compact />
+                    {onOpenCopilot && (
+                        <button
+                            type="button"
+                            onClick={onOpenCopilot}
+                            aria-pressed={copilotOpen}
+                            title={`Open SyncDev Copilot (${aiPolicy})`}
+                            className={`flex h-12 items-center gap-1.5 rounded-xl border px-3 text-[11px] font-extrabold transition ${
+                                copilotOpen
+                                    ? 'mode-action-active'
+                                    : 'border-slate-200 bg-white text-slate-700 hover:border-sync/60 dark:border-[#26304a] dark:bg-[#0b1125] dark:text-slate-100'
+                            }`}
+                        >
+                            Copilot
+                        </button>
+                    )}
                 </div>
             </div>
 

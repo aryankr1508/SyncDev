@@ -9,6 +9,7 @@ const OutputPanel = ({
     onStop,
     onRun,
     onCopy,
+    onFixError,
     canRun = true,
     title = 'OUTPUT',
     runLabel = 'Run',
@@ -30,6 +31,15 @@ const OutputPanel = ({
             <strong className="mode-accent-text text-xs">{title}</strong><span className={`rounded px-2 py-1 text-[10px] font-bold ${state.status === 'success' ? 'bg-emerald-500/10 text-emerald-600' : state.status === 'running' ? 'bg-amber-400/15 text-amber-600' : state.status === 'idle' ? 'text-slate-500' : 'bg-red-500/10 text-red-600'}`}>{labels[state.status]}</span>
             <span className="ml-auto hidden text-[11px] text-slate-500 sm:inline">{state.exitCode !== null && `Exit ${state.exitCode}`} {state.duration !== null && ` · ${state.duration}ms`}</span>
             <button type="button" onClick={onRun} disabled={state.status === 'running' || !canRun} className="mode-accent-text rounded px-2 py-1 text-xs font-bold hover:bg-sync/10 disabled:opacity-50">{runLabel}</button>
+            {onFixError && state.status === 'error' && state.stderr && canRun && (
+                <button
+                    type="button"
+                    onClick={() => onFixError(state.stderr)}
+                    className="rounded-md border border-violet-400/50 bg-violet-500/10 px-2 py-1 text-[10px] font-bold text-violet-600 dark:text-violet-300"
+                >
+                    Fix with AI
+                </button>
+            )}
             <button type="button" onClick={onStop} disabled={state.status !== 'running'} className="rounded px-2 py-1 text-xs font-bold text-red-500 hover:bg-red-500/10 disabled:opacity-50">Stop</button>
             <button type="button" onClick={() => dispatch({ type: 'CLEAR' })} className="rounded px-2 py-1 text-xs hover:bg-slate-200 dark:hover:bg-white/10">Clear</button>
             <button type="button" onClick={copy} className="rounded px-2 py-1 text-xs hover:bg-slate-200 dark:hover:bg-white/10">Copy</button>
