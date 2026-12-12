@@ -84,9 +84,13 @@
 - **`docker compose -f deploy/compose.yaml config --quiet`:** **PASS**.
 - **Live Aspire `full` stack verification:** Visual Studio `F5` run of `SyncDev.AppHost` with WSL2 cgroup v2 + `ollama/ollama:0.6.8` confirmed all 10 Aspire resources (`postgres`/`syncdev`, `redpanda`, `ollama`, `piston`, and all 5 `syncdev-*` .NET services) online simultaneously (`syncdev-gateway` serving on `https://localhost:64707`). *(Note: Piston language runtimes inside `piston_packages` and Ollama model weights in `syncdev-ollama` are pulled separately as needed.)*
 
+- **Piston runtime/compile-limit fix (verified manually against local `localhost:2000`):** a fresh Piston has no runtimes, so every run returned "isolated execution service is temporarily unavailable". Installed `dotnet 5.0.201`, `python 3.12.0`, `node 20.11.1`, `java 15.0.2`, `gcc 10.2.0` into the `syncdev-piston` volume; Python and JavaScript executed correctly. C# hit Piston's default 10s compile limit, so `PISTON_COMPILE_TIMEOUT`/`PISTON_COMPILE_CPU_TIME=30000` were added to the AppHost and `deploy/compose.yaml`, and `SandboxOptions.CompileTimeoutMs` is now `30_000`. `PistonExecutionRunner` now logs sandbox rejections/failures via `LoggerMessage`. **The 30s C# compile has not yet been re-run end to end after the Piston container is recreated.**
+
 ---
 
 ## 8. Next Step
+
+**Open follow-ups (execution):** (a) idempotent Piston runtime bootstrap on startup (AppHost + compose) instead of manual `POST /api/v2/packages`; (b) install the remaining runtimes (Go, Rust, PHP, Ruby, Kotlin, SQLite) and verify every language in `PistonExecutionRunner.LanguageSpecs`; (c) Piston's `dotnet` is 5.0 (newer C# features will not compile); (d) Gateway `ExecuteController` maps every gRPC failure to the same 503 message, which hides root causes.
 
 Begin **Phase 7 — Agent Orchestration & Workflows** (`Microsoft.Agents.AI` / `ai_runs` + `ai_run_steps` durable workflow engine):
 - Implement interviewer copilot, evidence panel fan-out + rubric scorecard drafter, debugging fix-and-verify loop, training tutor handoff, and session-close replay chapters/incident writer.

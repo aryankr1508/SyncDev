@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SyncDev.Domain.Primitives;
 
@@ -84,12 +86,29 @@ public sealed partial class PistonExecutionRunner : IExecutionRunner
 
     private readonly HttpClient _httpClient;
     private readonly IOptions<SandboxOptions> _options;
+    private readonly ILogger<PistonExecutionRunner> _logger;
 
-    public PistonExecutionRunner(HttpClient httpClient, IOptions<SandboxOptions> options)
+    public PistonExecutionRunner(
+        HttpClient httpClient,
+        IOptions<SandboxOptions> options,
+        ILogger<PistonExecutionRunner>? logger = null)
     {
         _httpClient = httpClient;
         _options = options;
+        _logger = logger ?? NullLogger<PistonExecutionRunner>.Instance;
     }
+
+    private static readonly Action<ILogger, int, string, Exception?> LogPistonRejected =
+        LoggerMessage.Define<int, string>(
+            LogLevel.Warning,
+            new EventId(1, nameof(LogPistonRejected)),
+            "Piston returned {StatusCode} for language {Language} (runtime missing or request rejected)");
+
+    private static readonly Action<ILogger, string, Exception?> LogPistonFailed =
+        LoggerMessage.Define<string>(
+            LogLevel.Error,
+            new EventId(2, nameof(LogPistonFailed)),
+            "Piston sandbox call failed for language {Language}");
 
     public bool IsSupported(string language) =>
         !string.IsNullOrWhiteSpace(language) && LanguageSpecs.ContainsKey(language.Trim());
@@ -139,6 +158,7 @@ public sealed partial class PistonExecutionRunner : IExecutionRunner
             var durationMs = (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds;
             if (!response.IsSuccessStatusCode)
             {
+                LogPistonRejected(_logger, (int)response.StatusCode, language, null);
                 return new ExecutionRunOutput(
                     "error",
                     string.Empty,
@@ -196,6 +216,7 @@ public sealed partial class PistonExecutionRunner : IExecutionRunner
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException)
         {
+            LogPistonFailed(_logger, language, ex);
             return new ExecutionRunOutput(
                 "error",
                 string.Empty,
