@@ -79,6 +79,10 @@ services:
     image: ghcr.io/engineer-man/piston@sha256:2f66b7456189c4d713aa986d98eccd0b6ee16d26c7ec5f21b30e942756fd127a
     restart: unless-stopped
     privileged: true
+    environment:
+      # 10s default compile limit is too short for the .NET toolchain; run limits stay at defaults.
+      PISTON_COMPILE_TIMEOUT: "30000"
+      PISTON_COMPILE_CPU_TIME: "30000"
     volumes:
       - piston_packages:/piston/packages
     networks:

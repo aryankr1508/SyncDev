@@ -27,6 +27,6 @@ public sealed class SandboxOptions
     public string PistonUrl { get; set; } = "http://localhost:2000";
     public int DefaultTimeoutMs { get; set; } = 4_000;
     public int MaxTimeoutMs { get; set; } = 10_000;
-    public int CompileTimeoutMs { get; set; } = 10_000;
+    public int CompileTimeoutMs { get; set; } = 30_000;
     public long MemoryLimitBytes { get; set; } = 256L * 1024 * 1024;
 }
