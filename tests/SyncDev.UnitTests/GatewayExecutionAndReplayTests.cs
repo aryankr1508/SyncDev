@@ -29,11 +29,36 @@ public sealed class GatewayExecutionAndReplayTests : IClassFixture<GatewayExecut
     {
         using var client = _factory.CreateClient();
 
-        var invalid = await client.PostAsJsonAsync("/api/execute", new { language = "brainfuck", source = "++" });
+        // Unauthenticated execution requests are rejected.
+        var anon = await client.PostAsJsonAsync("/api/execute", new { language = "csharp", source = "Console.WriteLine(7);" });
+        Assert.Equal(HttpStatusCode.Unauthorized, anon.StatusCode);
+
+        var roomId = $"exec-room-{Guid.NewGuid():N}"[..20];
+        await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            clientId = "exec-host",
+            clientToken = "exec-host-tok",
+            username = "Host",
+            hostKey = "exec-hk",
+        });
+
+        var invalid = await client.PostAsJsonAsync("/api/execute", new
+        {
+            roomId,
+            clientId = "exec-host",
+            clientToken = "exec-host-tok",
+            language = "brainfuck",
+            source = "++",
+        });
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
         var okResp = await client.PostAsJsonAsync("/api/execute", new
         {
+            roomId,
+            clientId = "exec-host",
+            clientToken = "exec-host-tok",
             language = "csharp",
             source = "Console.WriteLine(7);",
             stdin = string.Empty,
@@ -112,11 +137,15 @@ public sealed class GatewayExecutionAndReplayTests : IClassFixture<GatewayExecut
         Assert.True(evalBody.GetProperty("verified").GetBoolean());
         Assert.Equal(2, evalBody.GetProperty("total").GetInt32());
         Assert.Equal(2, evalBody.GetProperty("passed").GetInt32());
+        Assert.Equal(1, evalBody.GetProperty("hiddenTotal").GetInt32());
+        Assert.Equal(1, evalBody.GetProperty("hiddenPassed").GetInt32());
+        Assert.Equal(string.Empty, evalBody.GetProperty("testsSha256").GetString());
 
-        var hiddenCase = evalBody.GetProperty("testResults")[1];
-        Assert.Equal("Hidden test 2", hiddenCase.GetProperty("label").GetString());
-        Assert.Equal(string.Empty, hiddenCase.GetProperty("actual").GetString());
-        Assert.Equal(string.Empty, hiddenCase.GetProperty("expected").GetString());
+        // Non-hosts receive ONLY visible per-test cases (never per-hidden-test pass/fail/duration).
+        var resultsArray = evalBody.GetProperty("testResults").EnumerateArray().ToList();
+        var visibleOnly = Assert.Single(resultsArray);
+        Assert.Equal("Visible", visibleOnly.GetProperty("label").GetString());
+        Assert.False(visibleOnly.GetProperty("hidden").GetBoolean());
 
         // Replay endpoint returns events, checkpoints, and recorded verified test-run
         var replay = await client.GetFromJsonAsync<JsonElement>(

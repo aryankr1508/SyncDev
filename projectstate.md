@@ -6,7 +6,7 @@
 
 ## 1. Status
 
-- **Current Phase:** Phase 5 — Intelligence + Copilot (**COMPLETE**)
+- **Current Phase:** Phase 5 + Security & Trust Hardening Pass (**COMPLETE**)
 - **Active Branch:** `Aryan/dotnet10-platform`
 - **Production Stack:** Unified .NET 10 platform (`SyncDev.Gateway` serving Vite React SPA, OIDC/Cookie accounts, Multi-tenant Workspaces + Problem Library, SignalR `/hubs/room`, REST + Razor Shareable Reports, Copilot & Model Hub APIs; `SyncDev.Intelligence` gRPC + Model Hub + `Microsoft.Extensions.AI` router; `SyncDev.Execution` gRPC + Piston; `SyncDev.Integrations` / `Knowledge`).
 - **Canonical Plan:** [plan.md](plan.md) (SyncDev v3 — .NET 10 Microservices + Kafka/Redpanda + gRPC + SignalR + AI/RAG/MCP; §11 SaaS/Embedded/Self-Hosted architecture)
@@ -31,7 +31,7 @@
 - **Intelligence Service (`services/SyncDev.Intelligence/`):** `Program.cs`, `Data/IntelligenceDbContext.cs` (`InitialIntelligenceSchema`, `IntelligencePostgresInboxStore`, `Data/Entities/*`), `Security/` (`ApiKeyProtector`, `SsrfUrlGuard`), `Services/` (`PromptCatalog`, `ModelProviderAdapter`, `ModelRouterService`, `IntelligenceGrpcService`), `Prompts/*.md`
 - **Gateway Extensions (`services/SyncDev.Gateway/`):** `Program.cs`, `appsettings.json`, `Services/RoomSyncService.cs` (`ApplyAiPatchAsync`, `AuthenticateRoomMemberAsync`), `Controllers/` (`CopilotController`, `ModelHubController` + Phase 1–4 controllers)
 - **Frontend UI (`src/`):** `src/components/CopilotDrawer.js` (+ `.test.js`), `src/components/WorkspaceHeader.js`, `src/components/OutputPanel.js`, `src/Pages/EditorPage.js`, `src/utils/productApi.js`, `src/utils/signalrRoomTransport.js`
-- **Tests:** `src/**/*.test.js` (18 Vitest files, 66 tests); `tests/SyncDev.UnitTests/` (46 tests incl. `IntelligenceAndCopilotTests`); `tests/SyncDev.IntegrationTests/` (5 Testcontainers Postgres + Redpanda tests incl. `IntelligencePostgresIntegrationTests`).
+- **Tests:** `src/**/*.test.js` (18 Vitest files, 66 tests); `tests/SyncDev.UnitTests/` (51 tests incl. `IntelligenceAndCopilotTests`, `SecurityHardeningRegressionTests`); `tests/SyncDev.IntegrationTests/` (5 Testcontainers Postgres + Redpanda tests incl. `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`).
 
 ---
 
@@ -43,6 +43,9 @@
 | **ADR-023** | Gateway remains public entry point enforcing role/`ai_policy` & `SnippetAnchor` patch commits (`ai-patch` + pre-patch snapshot), calling `SyncDev.Intelligence` over gRPC (`http://syncdev-intelligence`) | Direct browser calls to `Intelligence` or letting LLM responses write room state directly | Keeps auth, rate limits, room locking, SignalR broadcasts, and untrusted code boundaries enforced in one place with atomic undo history | `CopilotController.cs`, `RoomSyncService.cs`, `Program.cs` |
 | **ADR-024** | Envelope-encrypt BYO API keys with ASP.NET Data Protection (`ApiKeyProtector`) and validate URLs with DNS-resolving `SsrfUrlGuard` before outbound calls | Storing keys in plaintext/env vars or trusting unvalidated custom URLs | Supports multi-tenant SaaS & self-hosted Ollama securely while blocking SSRF to cloud metadata / private RFC1918 networks | `ApiKeyProtector.cs`, `SsrfUrlGuard.cs` |
 | **ADR-025** | Versioned `.md` prompts (`PromptCatalog`) + explicit `<syncdev_untrusted_*>` delimiters + `ModelRouterService` fallback chain with hard `LocalModelsOnly` & token budget enforcement | Hardcoded string prompts or direct provider SDK calls per feature | Centralizes prompt injection boundaries, GenAI OTel tracing, token cost governance, and seamless cloud-to-Ollama failover | `PromptCatalog.cs`, `ModelRouterService.cs` |
+| **ADR-026** | Internal service-to-service HS256 JWTs (`ServiceJwtAuth` + `UseServiceJwtProtection`) with isolated `piston_sandbox` Docker network | Unauthenticated internal HTTP/gRPC endpoints on shared Docker bridge | Prevents container/lateral callers (including Piston) from calling Execution/Intelligence RPCs directly | `ServiceJwtAuth.cs`, `Execution/Program.cs`, `Intelligence/Program.cs`, `deploy/compose.yaml` |
+| **ADR-027** | DB-backed ASP.NET Data Protection keys (`core.data_protection_keys`, `ai.data_protection_keys`), `AuditLogEntity`, fail-closed EF tenant query filters, and `FOR UPDATE SKIP LOCKED` outbox batching inside EF execution strategy | Ephemeral in-memory key rings, fail-open `WorkspaceId == null` filters, unlocked outbox scans | Survives redeploys without invalidating encrypted cookies/BYO keys, guarantees tenant isolation, and allows multi-replica outbox safety | `CoreDbContext.cs`, `IntelligenceDbContext.cs`, `OutboxRelayHostedService.cs` |
+| **ADR-028** | Server-verified-only evaluations (public `"test-run"` rejected `403`, 30s evaluation deadline, hidden rows redacted), server-stored `GetProposal` hunks, OIDC `(provider, subject)` + `email_verified` linking, config-only `AllowlistedLocalHosts`, and SSRF `ConnectCallback` | Client-supplied `test-run` counts, client-supplied apply hunks, email-only OIDC matching, auto-redirect DNS-rebindable `HttpClient` | Preserves tamper-evident report integrity, prevents account/proposal spoofing, and blocks DNS-rebinding & 302 metadata SSRF | `RoomSyncService.cs`, `ReplayController.cs`, `CopilotController.cs`, `WorkspaceContextService.cs`, `SsrfUrlGuard.cs` |
 
 ---
 
@@ -59,11 +62,11 @@
 
 ## 6. Security & Mode Invariants
 
-1. **Hidden tests (`is_hidden = true`)** never reach non-hosts or AI prompts/proposals/RAG chunks/logs.
-2. **AI never writes code directly:** structured proposals require `canEdit(role, editPolicy)` + explicit user acceptance + `SnippetAnchor` verification (`409 Conflict` if stale).
-3. **BYO keys are write-only:** stored via `ApiKeyProtector`, masked (`sk-…xxxx`) on read, never logged or emitted to Kafka/OTel.
-4. **SSRF & Data Policy:** `SsrfUrlGuard` blocks private/metadata IPs; `LocalModelsOnly` hard-refuses all non-local routes.
-5. **Interview `hints-only` policy:** blocks `Edit` / `Agent` / `inline-edit` / `fix-chip` for non-hosts and forces `copilot-hints-only.v1`.
+1. **Hidden tests (`is_hidden = true`)** never reach non-hosts (`ProblemsController` viewers redacted, `ReplayController` returns `hiddenPassed`/`hiddenTotal` aggregates only without per-test rows or `testsSha256`) or AI prompts/proposals/RAG chunks/logs; public `"test-run"` is rejected (`403`) so verified scores originate solely from server `ExecutionGrpc.Evaluate` (`30s` deadline).
+2. **AI never writes code directly:** `CopilotController.Apply` loads server-persisted proposals via `GetProposal` (ignoring client-supplied hunks), requires `canEdit(role, editPolicy)` + explicit user acceptance + `SnippetAnchor` verification (`409 Conflict` if stale).
+3. **BYO keys & auth state persist safely:** `ApiKeyProtector` encrypts with DB-backed Data Protection key rings (`core`/`ai.data_protection_keys`) and throws on corrupt keys; keys are masked (`sk-…xxxx`) on read, never logged or emitted to Kafka/OTel.
+4. **SSRF, Auth & Tenant Policy:** `SsrfUrlGuard` disables redirects, validates resolved IPs in `SocketsHttpHandler.ConnectCallback`, and uses config-only `AI:AllowlistedLocalHosts`; `LocalModelsOnly` hard-refuses cloud routes; OIDC resolves `(provider, subject)` first and links email only when `email_verified=true`; EF tenant filters fail closed; `Origin` CSRF + `Services:InternalAuthKey` JWTs protect Gateway & gRPC services; Piston sits on an isolated `piston_sandbox` internal network.
+5. **Interview `hints-only` policy & SignalR hardening:** blocks `Edit` / `Agent` / `inline-edit` / `fix-chip` for non-hosts, randomizes untrusted prompt fence nonces, removes disconnected SignalR connections from groups, rate-limits hub invocations (`240/min`), and broadcasts lightweight `code-change` deltas without storing plaintext client tokens in hub state.
 
 ---
 
@@ -71,8 +74,8 @@
 
 - **`npm run verify` (`vitest run && vite build`):** **PASS** (`18 test files, 66 passed`; 500 modules built into `services/SyncDev.Gateway/wwwroot`).
 - **`dotnet build SyncDev.slnx --no-restore -c Release --disable-build-servers`:** **PASS** (12 projects, 0 Warnings, 0 Errors).
-- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"`:** **PASS** (`46 passed, 0 failed, 0 skipped` incl. `IntelligenceAndCopilotTests`).
-- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category=Integration"`:** **PASS** (`5 passed, 0 failed` incl. `IntelligencePostgresIntegrationTests`).
+- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"`:** **PASS** (`51 passed, 0 failed, 0 skipped` incl. `SecurityHardeningRegressionTests`).
+- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category=Integration"`:** **PASS** (`5 passed, 0 failed` incl. `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`).
 - **`docker compose -f deploy/compose.yaml config --quiet`:** **PASS**.
 
 ---

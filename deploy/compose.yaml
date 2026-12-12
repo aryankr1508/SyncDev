@@ -73,7 +73,8 @@ services:
     networks:
       - syncdev_internal
 
-  # Pinned by digest; Piston isolate/cgroups sandbox requires --privileged on its dedicated container only.
+  # Pinned by digest; Piston isolate/cgroups sandbox requires --privileged on its dedicated container only
+  # and sits on a dedicated egress-blocked network (piston_sandbox) reachable only by syncdev-execution.
   piston:
     image: ghcr.io/engineer-man/piston@sha256:2f66b7456189c4d713aa986d98eccd0b6ee16d26c7ec5f21b30e942756fd127a
     restart: unless-stopped
@@ -81,7 +82,7 @@ services:
     volumes:
       - piston_packages:/piston/packages
     networks:
-      - syncdev_internal
+      - piston_sandbox
 
   migrate-gateway:
     build:
@@ -155,6 +156,7 @@ services:
       Messaging__Transport: Kafka
       Messaging__BootstrapServers: redpanda:9092
       Sandbox__PistonUrl: http://piston:2000
+      Services__InternalAuthKey: ${SERVICES_INTERNAL_AUTH_KEY:?SERVICES_INTERNAL_AUTH_KEY must be set in deploy/.env}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       migrate-execution:
@@ -165,6 +167,7 @@ services:
         condition: service_started
     networks:
       - syncdev_internal
+      - piston_sandbox
 
   syncdev-intelligence:
     build:
@@ -178,6 +181,8 @@ services:
       Messaging__Transport: Kafka
       Messaging__BootstrapServers: redpanda:9092
       AI__OllamaUrl: http://ollama:11434
+      AI__AllowlistedLocalHosts__0: ollama
+      Services__InternalAuthKey: ${SERVICES_INTERNAL_AUTH_KEY:?SERVICES_INTERNAL_AUTH_KEY must be set in deploy/.env}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       migrate-intelligence:
@@ -199,6 +204,8 @@ services:
       Messaging__Transport: Kafka
       Messaging__BootstrapServers: redpanda:9092
       AI__OllamaUrl: http://ollama:11434
+      AI__AllowlistedLocalHosts__0: ollama
+      Services__InternalAuthKey: ${SERVICES_INTERNAL_AUTH_KEY:?SERVICES_INTERNAL_AUTH_KEY must be set in deploy/.env}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       redpanda:
@@ -241,6 +248,7 @@ services:
       Messaging__BootstrapServers: redpanda:9092
       Services__ExecutionUrl: http://syncdev-execution:8080
       Services__IntelligenceUrl: http://syncdev-intelligence:8080
+      Services__InternalAuthKey: ${SERVICES_INTERNAL_AUTH_KEY:?SERVICES_INTERNAL_AUTH_KEY must be set in deploy/.env}
       ReverseProxy__KnownNetworks__0: 172.16.0.0/12
       ReverseProxy__KnownNetworks__1: 10.0.0.0/8
       ReverseProxy__KnownNetworks__2: 192.168.0.0/16
@@ -275,3 +283,6 @@ volumes:
 networks:
   syncdev_internal:
     driver: bridge
+  piston_sandbox:
+    driver: bridge
+    internal: true

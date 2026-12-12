@@ -15,6 +15,7 @@ using SyncDev.Execution;
 using SyncDev.Execution.Data;
 using SyncDev.Execution.Services;
 using SyncDev.Messaging;
+using SyncDev.ServiceDefaults;
 using Xunit;
 
 namespace SyncDev.UnitTests;
@@ -80,6 +81,11 @@ public sealed class ExecutionServiceTests
             factory.Server.BaseAddress,
             new GrpcChannelOptions { HttpHandler = factory.Server.CreateHandler() });
         var client = new ExecutionGrpc.ExecutionGrpcClient(channel);
+        var tokenSvc = factory.Services.GetRequiredService<ServiceTokenService>();
+        var authHeaders = new Metadata
+        {
+            { "authorization", $"Bearer {tokenSvc.IssueToken("syncdev-execution")}" },
+        };
 
         var runReply = await client.RunAsync(new RunCodeRequest
         {
@@ -89,7 +95,7 @@ public sealed class ExecutionServiceTests
             Source = "Console.WriteLine(42);",
             Stdin = string.Empty,
             TimeoutMs = 4000,
-        });
+        }, authHeaders);
         Assert.Equal("success", runReply.Status);
         Assert.Equal("42\n", runReply.Stdout);
 
@@ -118,7 +124,7 @@ public sealed class ExecutionServiceTests
             IsHidden = true,
         });
 
-        var evalReply = await client.EvaluateAsync(evalRequest);
+        var evalReply = await client.EvaluateAsync(evalRequest, authHeaders);
         Assert.True(evalReply.Verified);
         Assert.Equal(2, evalReply.TotalCount);
         Assert.Equal(2, evalReply.PassedCount);

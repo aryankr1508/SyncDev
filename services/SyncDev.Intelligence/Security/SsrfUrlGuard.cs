@@ -20,18 +20,18 @@ public sealed class SsrfUrlGuard
         Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver = null)
     {
         var hosts = configuration?.GetSection("AI:AllowlistedLocalHosts").Get<string[]>() ?? [];
-        var set = new HashSet<string>(hosts, StringComparer.OrdinalIgnoreCase)
-        {
-            "ollama",
-            "localhost",
-        };
-        _allowlistedHosts = set;
+        _allowlistedHosts = new HashSet<string>(
+            hosts.Where(h => !string.IsNullOrWhiteSpace(h)).Select(h => h.Trim()),
+            StringComparer.OrdinalIgnoreCase);
         _dnsResolver = dnsResolver ?? Dns.GetHostAddressesAsync;
     }
 
+    public bool IsAllowlistedLocalHost(string? host) =>
+        !string.IsNullOrWhiteSpace(host) && _allowlistedHosts.Contains(host.Trim());
+
     public async Task<SsrfValidationResult> ValidateAsync(
         string? rawUrl,
-        bool isSelfHostedOllama,
+        bool isSelfHostedOllama = false,
         CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(rawUrl))
@@ -50,14 +50,15 @@ public sealed class SsrfUrlGuard
         }
 
         var host = uri.DnsSafeHost;
-        var isExplicitlyAllowlisted = isSelfHostedOllama && _allowlistedHosts.Contains(host);
+        // Config-only local host allowlist: setting providerType=ollama does NOT bypass private IP/localhost protections unless admin allowlists the host.
+        var isExplicitlyAllowlisted = IsAllowlistedLocalHost(host);
 
         if (uri.Scheme != Uri.UriSchemeHttps && !(isExplicitlyAllowlisted && uri.Scheme == Uri.UriSchemeHttp))
         {
             return new SsrfValidationResult
             {
                 Allowed = false,
-                Error = "Provider URL must use HTTPS (HTTP is permitted only for allowlisted self-hosted Ollama).",
+                Error = "Provider URL must use HTTPS (HTTP is permitted only for hosts explicitly allowlisted in AI:AllowlistedLocalHosts).",
             };
         }
 
@@ -102,6 +103,52 @@ public sealed class SsrfUrlGuard
         return new SsrfValidationResult { Allowed = true, ValidatedUri = uri };
     }
 
+    public SocketsHttpHandler CreateSafeSocketsHttpHandler() => new()
+    {
+        AllowAutoRedirect = false,
+        ConnectCallback = ConnectValidatingIpAsync,
+    };
+
+    public async ValueTask<Stream> ConnectValidatingIpAsync(
+        SocketsHttpConnectionContext context,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var host = context.DnsEndPoint.Host;
+        var allowlisted = IsAllowlistedLocalHost(host);
+
+        var addresses = IPAddress.TryParse(host, out var parsed)
+            ? [parsed]
+            : await _dnsResolver(host, cancellationToken);
+
+        if (addresses.Length == 0)
+        {
+            throw new HttpRequestException($"DNS resolution returned no addresses for '{host}'.");
+        }
+
+        if (!allowlisted && addresses.Any(IsDisallowedIp))
+        {
+            throw new HttpRequestException($"Blocked outbound connection to private or metadata IP for '{host}'.");
+        }
+
+        var targetIp = addresses[0];
+        var socket = new Socket(targetIp.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+        {
+            NoDelay = true,
+        };
+
+        try
+        {
+            await socket.ConnectAsync(targetIp, context.DnsEndPoint.Port, cancellationToken);
+            return new NetworkStream(socket, ownsSocket: true);
+        }
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
+    }
+
     public static bool IsDisallowedIp(IPAddress ip)
     {
         ArgumentNullException.ThrowIfNull(ip);
@@ -124,18 +171,17 @@ public sealed class SsrfUrlGuard
             }
 
             var bytes = ip.GetAddressBytes();
-            // Unique Local Addresses fc00::/7
             return (bytes[0] & 0xfe) == 0xfc;
         }
 
         var v4 = ip.GetAddressBytes();
-        return v4[0] == 0 // 0.0.0.0/8
-            || v4[0] == 10 // 10.0.0.0/8
-            || v4[0] == 127 // 127.0.0.0/8
-            || (v4[0] == 169 && v4[1] == 254) // 169.254.0.0/16 cloud metadata/link-local
-            || (v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31) // 172.16.0.0/12
-            || (v4[0] == 192 && v4[1] == 168) // 192.168.0.0/16
-            || (v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127) // 100.64.0.0/10 CGNAT
-            || v4[0] >= 224; // Multicast & reserved
+        return v4[0] == 0
+            || v4[0] == 10
+            || v4[0] == 127
+            || (v4[0] == 169 && v4[1] == 254)
+            || (v4[0] == 172 && v4[1] >= 16 && v4[1] <= 31)
+            || (v4[0] == 192 && v4[1] == 168)
+            || (v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127)
+            || v4[0] >= 224;
     }
 }

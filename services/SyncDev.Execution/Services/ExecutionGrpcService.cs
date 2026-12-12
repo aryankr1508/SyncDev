@@ -127,12 +127,32 @@ public sealed class ExecutionGrpcService : ExecutionGrpc.ExecutionGrpcBase
         var totalDuration = 0L;
         var passedCount = 0;
 
+        using var overallDeadlineCts = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
+        overallDeadlineCts.CancelAfter(TimeSpan.FromSeconds(30));
+
         for (var i = 0; i < request.TestCases.Count; i++)
         {
+            if (overallDeadlineCts.IsCancellationRequested && !context.CancellationToken.IsCancellationRequested)
+            {
+                throw new RpcException(new Status(
+                    StatusCode.DeadlineExceeded,
+                    $"Suite evaluation exceeded the 30-second total execution deadline after {i} of {request.TestCases.Count} cases."));
+            }
+
             var tc = request.TestCases[i];
-            var runOutput = await _runner.ExecuteAsync(
-                new ExecutionRunInput(language, request.Source, tc.Stdin ?? string.Empty, request.TimeoutMs),
-                context.CancellationToken);
+            ExecutionRunOutput runOutput;
+            try
+            {
+                runOutput = await _runner.ExecuteAsync(
+                    new ExecutionRunInput(language, request.Source, tc.Stdin ?? string.Empty, request.TimeoutMs),
+                    overallDeadlineCts.Token);
+            }
+            catch (OperationCanceledException) when (!context.CancellationToken.IsCancellationRequested)
+            {
+                throw new RpcException(new Status(
+                    StatusCode.DeadlineExceeded,
+                    $"Suite evaluation exceeded the 30-second total execution deadline after {i} of {request.TestCases.Count} cases."));
+            }
 
             totalDuration += runOutput.DurationMs;
             var passed = string.Equals(runOutput.Status, "success", StringComparison.Ordinal)

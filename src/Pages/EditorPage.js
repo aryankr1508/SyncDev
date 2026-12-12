@@ -256,6 +256,10 @@ const EditorPage = () => {
         }
         const revision = ensureRevision();
         const result = await execution.run({
+            roomId,
+            clientId: socket?.id,
+            clientToken: roomSession?.clientToken,
+            revision,
             language: effectiveLanguage,
             source: codeRef.current,
             timeout: 4000,
@@ -280,9 +284,6 @@ const EditorPage = () => {
             clientToken: roomSession?.clientToken,
             revision,
         });
-        if (!result.verified) {
-            recordExecution('test-run', result, revision);
-        }
         if (result.status === 'success') {
             toast.success(`${result.passed}/${result.total} tests passed`);
         } else if (result.status !== 'cancelled') {

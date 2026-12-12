@@ -76,12 +76,15 @@ else
     {
         svc.WithEnvironment("Messaging__Transport", "Kafka")
             .WithEnvironment("Messaging__BootstrapServers", "localhost:19092")
+            .WithEnvironment("Services__InternalAuthKey", "syncdev-local-dev-only-service-jwt-key-32bytes!")
             .WaitFor(redpanda);
     }
 
     execution.WithEnvironment("Sandbox__PistonUrl", piston.GetEndpoint("http"))
         .WaitFor(piston);
     intelligence.WithEnvironment("AI__OllamaUrl", ollama.GetEndpoint("http"))
+        .WithEnvironment("AI__AllowlistedLocalHosts__0", "localhost")
+        .WithEnvironment("AI__AllowlistedLocalHosts__1", "ollama")
         .WaitFor(ollama);
     knowledge.WithEnvironment("AI__OllamaUrl", ollama.GetEndpoint("http"))
         .WaitFor(ollama);

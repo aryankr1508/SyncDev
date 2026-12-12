@@ -151,6 +151,7 @@ public sealed class RoomSyncPostgresIntegrationTests : IAsyncLifetime
             builder.UseSetting("ConnectionStrings:syncdev", _connectionString);
             builder.UseSetting("Database:MigrateOnStartup", "true");
             builder.UseSetting("Messaging:Transport", "InMemory");
+            builder.UseSetting("Services:InternalAuthKey", "integration-test-internal-jwt-signing-key-32bytes!");
         }
     }
 }

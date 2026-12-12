@@ -87,6 +87,14 @@ public sealed class WorkspacesController : ControllerBase
         }
 
         var workspace = await _workspaceContext.CreateWorkspaceAsync(userId.Value, request.Name, "free", cancellationToken);
+        await _workspaceContext.RecordAuditAsync(
+            "workspace.created",
+            userId.Value.ToString(),
+            roomId: null,
+            workspace.WorkspaceId,
+            HttpContext.TraceIdentifier,
+            $"Created workspace '{workspace.Slug}'",
+            cancellationToken);
         return Created(
             $"/api/workspaces/{workspace.WorkspaceId}",
             new

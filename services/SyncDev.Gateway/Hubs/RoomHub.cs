@@ -27,18 +27,31 @@ public sealed class RoomHub : Hub
 
     private readonly RoomSyncService _roomSync;
     private readonly RoomConnectionTracker _tracker;
+    private readonly TimeProvider _timeProvider;
 
-    public RoomHub(RoomSyncService roomSync, RoomConnectionTracker tracker)
+    public RoomHub(
+        RoomSyncService roomSync,
+        RoomConnectionTracker tracker,
+        TimeProvider? timeProvider = null)
     {
         _roomSync = roomSync;
         _tracker = tracker;
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public static string GroupName(string roomId) => $"room:{roomId}";
 
+    private bool CheckRateLimit() =>
+        _tracker.TryConsumeRateLimit(Context.ConnectionId, _timeProvider.GetUtcNow().ToUnixTimeMilliseconds());
+
     public async Task JoinRoom(JoinHubRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (!CheckRateLimit())
+        {
+            await Clients.Caller.SendAsync("room-error", new { message = "Rate limit exceeded." }, Context.ConnectionAborted);
+            return;
+        }
 
         var roomId = RoomPolicies.Normalize(request.RoomId, SessionLimits.RoomIdMaxLength);
         var clientId = RoomPolicies.Normalize(request.ClientId, SessionLimits.ClientIdMaxLength);
@@ -72,7 +85,8 @@ public sealed class RoomHub : Hub
                 return;
             }
 
-            var session = new HubConnectionSession(Context.ConnectionId, roomId, clientId, clientToken, username);
+            // Never cache plaintext clientToken in memory; retain only authenticated clientId & room identity.
+            var session = new HubConnectionSession(Context.ConnectionId, roomId, clientId, username);
             _tracker.Track(session);
             await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(roomId), Context.ConnectionAborted);
 
@@ -100,6 +114,11 @@ public sealed class RoomHub : Hub
     public async Task SendCodeChange(CodeChangeHubRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (!CheckRateLimit())
+        {
+            await Clients.Caller.SendAsync("room-error", new { message = "Too many code updates." }, Context.ConnectionAborted);
+            return;
+        }
 
         if (!_tracker.TryGet(Context.ConnectionId, out var session) || session is null)
         {
@@ -110,13 +129,14 @@ public sealed class RoomHub : Hub
         var correlationId = Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
         try
         {
-            await _roomSync.ExecuteActionAsync(
+            await _roomSync.ExecuteAuthenticatedHubActionAsync(
+                session.RoomId,
+                session.ClientId,
                 new RoomSyncPostRequest
                 {
                     Action = "code",
                     RoomId = session.RoomId,
                     ClientId = session.ClientId,
-                    ClientToken = session.ClientToken,
                     Code = request.Code,
                     Revision = request.Revision,
                     Language = request.Language,
@@ -125,12 +145,17 @@ public sealed class RoomHub : Hub
                 correlationId,
                 Context.ConnectionAborted);
 
+            // Broadcast lightweight delta directly rather than rebuilding full 80-event RoomState per keystroke.
             await Clients.OthersInGroup(GroupName(session.RoomId)).SendAsync(
                 "code-change",
-                new { code = request.Code ?? string.Empty, revision = request.Revision ?? string.Empty },
+                new
+                {
+                    code = request.Code ?? string.Empty,
+                    revision = request.Revision ?? string.Empty,
+                    authorId = session.ClientId,
+                    language = request.Language,
+                },
                 Context.ConnectionAborted);
-
-            await BroadcastPerMemberSessionStateAsync(session.RoomId, Context.ConnectionAborted);
         }
         catch (RoomSyncException ex)
         {
@@ -141,6 +166,11 @@ public sealed class RoomHub : Hub
     public async Task SendSessionCommand(RoomSyncPostRequest command)
     {
         ArgumentNullException.ThrowIfNull(command);
+        if (!CheckRateLimit())
+        {
+            await Clients.Caller.SendAsync("room-error", new { message = "Session command rate limit exceeded." }, Context.ConnectionAborted);
+            return;
+        }
 
         if (!_tracker.TryGet(Context.ConnectionId, out var session) || session is null)
         {
@@ -148,15 +178,18 @@ public sealed class RoomHub : Hub
             return;
         }
 
-        // Bind identity strictly from the authenticated SignalR connection, ignoring client-supplied roomId/clientId/token.
         command.RoomId = session.RoomId;
         command.ClientId = session.ClientId;
-        command.ClientToken = session.ClientToken;
 
         var correlationId = Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N");
         try
         {
-            var result = await _roomSync.ExecuteActionAsync(command, correlationId, Context.ConnectionAborted);
+            var result = await _roomSync.ExecuteAuthenticatedHubActionAsync(
+                session.RoomId,
+                session.ClientId,
+                command,
+                correlationId,
+                Context.ConnectionAborted);
 
             if (string.Equals(command.Action, "restore", StringComparison.OrdinalIgnoreCase) && result is RoomStateDto restored)
             {
@@ -183,13 +216,14 @@ public sealed class RoomHub : Hub
 
         try
         {
-            await _roomSync.ExecuteActionAsync(
+            await _roomSync.ExecuteAuthenticatedHubActionAsync(
+                session.RoomId,
+                session.ClientId,
                 new RoomSyncPostRequest
                 {
                     Action = "heartbeat",
                     RoomId = session.RoomId,
                     ClientId = session.ClientId,
-                    ClientToken = session.ClientToken,
                 },
                 Activity.Current?.TraceId.ToString() ?? Guid.NewGuid().ToString("N"),
                 Context.ConnectionAborted);
@@ -204,6 +238,8 @@ public sealed class RoomHub : Hub
     {
         if (_tracker.TryRemove(Context.ConnectionId, out var session) && session is not null)
         {
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(session.RoomId));
+
             await Clients.Group(GroupName(session.RoomId)).SendAsync(
                 "disconnected",
                 new { socketId = session.ClientId, username = session.Username });
@@ -221,10 +257,9 @@ public sealed class RoomHub : Hub
         {
             try
             {
-                var state = await _roomSync.GetAuthenticatedRoomStateAsync(
+                var state = await _roomSync.GetRoomStateForMemberAsync(
                     member.RoomId,
                     member.ClientId,
-                    member.ClientToken,
                     cancellationToken);
 
                 await Clients.Client(member.ConnectionId).SendAsync(

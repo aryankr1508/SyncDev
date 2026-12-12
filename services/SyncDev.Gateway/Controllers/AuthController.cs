@@ -37,8 +37,8 @@ public sealed class AuthController : ControllerBase
         !string.IsNullOrWhiteSpace(_configuration["Auth:Oidc:Authority"])
         && !string.IsNullOrWhiteSpace(_configuration["Auth:Oidc:ClientId"]);
 
-    private bool IsDevAuthAllowed =>
-        _environment.IsDevelopment() || _configuration.GetValue<bool>("Auth:AllowLocalDevLogin");
+    // Dev passwordless sign-in is strictly restricted to Development when OIDC is unconfigured.
+    private bool IsDevAuthAllowed => _environment.IsDevelopment() && !IsOidcConfigured;
 
     [HttpGet("me")]
     public async Task<IActionResult> Me(CancellationToken cancellationToken)
@@ -136,11 +136,22 @@ public sealed class AuthController : ControllerBase
             ? request.Email.Split('@')[0]
             : request.DisplayName.Trim();
 
+        var normalizedEmail = request.Email.Trim().ToLowerInvariant();
         var user = await _workspaceContext.UpsertUserAndWorkspaceAsync(
-            request.Email,
+            normalizedEmail,
+            emailVerified: true,
             displayName,
             "dev",
-            request.Email.Trim().ToLowerInvariant(),
+            normalizedEmail,
+            cancellationToken);
+
+        await _workspaceContext.RecordAuditAsync(
+            "auth.dev_login",
+            user.UserId.ToString(),
+            roomId: null,
+            workspaceId: null,
+            HttpContext.TraceIdentifier,
+            "Local development cookie session issued",
             cancellationToken);
 
         var claims = new List<Claim>

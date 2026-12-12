@@ -33,6 +33,34 @@ public sealed class RoomSyncService
         return await BuildRoomStateAsync(roomId, client, cancellationToken);
     }
 
+    public async Task<RoomStateDto> GetRoomStateForMemberAsync(
+        string roomId,
+        string clientId,
+        CancellationToken cancellationToken)
+    {
+        var client = await _db.RoomClients
+            .FirstOrDefaultAsync(c => c.RoomId == roomId && c.ClientId == clientId, cancellationToken)
+            ?? throw new RoomSyncException(StatusCodes.Status401Unauthorized, "Your room session is no longer authorized.");
+
+        return await BuildRoomStateAsync(roomId, client, cancellationToken);
+    }
+
+    public async Task<object> ExecuteAuthenticatedHubActionAsync(
+        string roomId,
+        string clientId,
+        RoomSyncPostRequest request,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var client = await _db.RoomClients
+            .FirstOrDefaultAsync(c => c.RoomId == roomId && c.ClientId == clientId, cancellationToken)
+            ?? throw new RoomSyncException(StatusCodes.Status401Unauthorized, "Your room session is no longer authorized.");
+
+        var action = RoomPolicies.Normalize(request.Action, 30);
+        return await DispatchClientActionAsync(action, roomId, client, request, correlationId, cancellationToken);
+    }
+
     public async Task<(RoomEntity Room, RoomClientEntity Client)> AuthenticateRoomMemberAsync(
         string roomId,
         string clientId,
@@ -148,6 +176,23 @@ public sealed class RoomSyncService
         }
 
         var authenticatedClient = await AuthenticateClientAsync(roomId, clientId, clientToken, cancellationToken);
+        return await DispatchClientActionAsync(action, roomId, authenticatedClient, request, correlationId, cancellationToken);
+    }
+
+    private async Task<object> DispatchClientActionAsync(
+        string action,
+        string roomId,
+        RoomClientEntity authenticatedClient,
+        RoomSyncPostRequest request,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        if (string.Equals(action, "test-run", StringComparison.Ordinal))
+        {
+            throw new RoomSyncException(
+                StatusCodes.Status403Forbidden,
+                "Test suite evaluations must be executed by the server via POST /api/rooms/{roomId}/evaluate.");
+        }
 
         return action switch
         {
@@ -159,7 +204,7 @@ public sealed class RoomSyncService
             "role" => await UpdateRoleAsync(roomId, authenticatedClient, request, correlationId, cancellationToken),
             "test-upsert" => await UpsertTestAsync(roomId, authenticatedClient, request, cancellationToken),
             "test-delete" => await DeleteTestAsync(roomId, authenticatedClient, request, cancellationToken),
-            "run" or "test-run" => await RecordRunAsync(roomId, authenticatedClient, action, request, correlationId, cancellationToken),
+            "run" => await RecordRunAsync(roomId, authenticatedClient, "run", request, correlationId, cancellationToken),
             "leave" => await LeaveRoomAsync(roomId, authenticatedClient, cancellationToken),
             _ => throw new RoomSyncException(StatusCodes.Status400BadRequest, "Unknown room action."),
         };
@@ -786,8 +831,6 @@ public sealed class RoomSyncService
             duration = request.Duration is { } d && double.IsFinite(d) ? Math.Max(0, d) : (double?)null,
             stdout = Truncate(request.Stdout, SessionLimits.RunOutputMetadataMaxLength),
             stderr = Truncate(request.Stderr, SessionLimits.RunOutputMetadataMaxLength),
-            total = Math.Max(0, request.Total ?? 0),
-            passed = Math.Max(0, request.Passed ?? 0),
         };
 
         await AppendEventWithOutboxAsync(
@@ -798,6 +841,95 @@ public sealed class RoomSyncService
             codeSnapshot: RoomPolicies.SnapshotCode(source),
             metadata: metadata,
             explicitEventId: request.EventId,
+            correlationId: correlationId,
+            cancellationToken: cancellationToken);
+
+        await _db.SaveChangesAsync(cancellationToken);
+        return await BuildRoomStateAsync(roomId, client, cancellationToken);
+    }
+
+    public async Task<RoomStateDto> RecordVerifiedEvaluationAsync(
+        string roomId,
+        string clientId,
+        string clientToken,
+        string? requestSource,
+        string language,
+        string revision,
+        string evaluationId,
+        string codeSha256,
+        string testsSha256,
+        int visiblePassed,
+        int visibleTotal,
+        int hiddenPassed,
+        int hiddenTotal,
+        int passedCount,
+        int totalCount,
+        long durationMs,
+        string summaryStdout,
+        string? explicitEventId,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        var (room, client) = await AuthenticateRoomMemberAsync(roomId, clientId, clientToken, cancellationToken);
+        RequireRole(client, RoomRole.Host, RoomRole.Participant);
+
+        var canEditRoom = CanClientEdit(client.Role, room.EditPolicy);
+        if (requestSource is not null
+            && !string.Equals(requestSource, room.Code, StringComparison.Ordinal)
+            && !canEditRoom)
+        {
+            throw new RoomSyncException(StatusCodes.Status403Forbidden, "The host has made this room read-only for you.");
+        }
+
+        var source = requestSource is not null && canEditRoom ? requestSource : room.Code;
+        var effectiveRevision = string.IsNullOrEmpty(revision) ? room.Revision : revision;
+        var effectiveLanguage = string.IsNullOrEmpty(language) ? room.Language : language;
+        var now = _timeProvider.GetUtcNow();
+
+        if (canEditRoom
+            && (!string.Equals(source, room.Code, StringComparison.Ordinal)
+                || !string.Equals(effectiveRevision, room.Revision, StringComparison.Ordinal)))
+        {
+            room.Code = source;
+            room.Revision = effectiveRevision;
+            room.AuthorId = client.ClientId;
+            room.Language = effectiveLanguage;
+        }
+
+        room.ExpiresAt = RoomPolicies.CreateExpiry(now);
+        room.UpdatedAt = now;
+
+        var passedAll = passedCount == totalCount;
+        var metadata = new
+        {
+            language = effectiveLanguage,
+            status = passedAll ? "success" : "error",
+            exitCode = passedAll ? 0 : 1,
+            duration = (double)Math.Max(0, durationMs),
+            stdout = Truncate(summaryStdout, SessionLimits.RunOutputMetadataMaxLength),
+            stderr = string.Empty,
+            total = Math.Max(0, totalCount),
+            passed = Math.Max(0, passedCount),
+            totalCount = Math.Max(0, totalCount),
+            passedCount = Math.Max(0, passedCount),
+            visiblePassed,
+            visibleTotal,
+            hiddenPassed,
+            hiddenTotal,
+            verified = true,
+            evaluationId,
+            codeSha256,
+            testsSha256,
+        };
+
+        await AppendEventWithOutboxAsync(
+            room,
+            eventType: "test-run",
+            revision: effectiveRevision,
+            actor: client,
+            codeSnapshot: RoomPolicies.SnapshotCode(source),
+            metadata: metadata,
+            explicitEventId: explicitEventId ?? $"eval-{evaluationId}",
             correlationId: correlationId,
             cancellationToken: cancellationToken);
 
@@ -859,17 +991,28 @@ public sealed class RoomSyncService
             .Take(SessionLimits.ApiEventsLimit)
             .ToListAsync(cancellationToken);
 
+        var isHost = string.Equals(currentClient.Role, RoomRole.Host.ToProtocolString(), StringComparison.Ordinal);
+
         latestEventsDesc.Reverse();
         var orderedEvents = latestEventsDesc
-            .Select(e => new RoomEventDto(
-                e.EventId,
-                e.EventType,
-                e.Revision,
-                e.ActorId,
-                e.ActorName,
-                e.Code,
-                ParseMetadata(e.MetadataJson),
-                e.CreatedAt))
+            .Select(e =>
+            {
+                var meta = ParseMetadata(e.MetadataJson);
+                if (!isHost)
+                {
+                    meta.Remove("testsSha256");
+                }
+
+                return new RoomEventDto(
+                    e.EventId,
+                    e.EventType,
+                    e.Revision,
+                    e.ActorId,
+                    e.ActorName,
+                    e.Code,
+                    meta,
+                    e.CreatedAt);
+            })
             .ToList();
 
         var allTests = await _db.RoomTests
@@ -879,7 +1022,6 @@ public sealed class RoomSyncService
             .Take(SessionLimits.MaxTestsPerRoom)
             .ToListAsync(cancellationToken);
 
-        var isHost = string.Equals(currentClient.Role, RoomRole.Host.ToProtocolString(), StringComparison.Ordinal);
         var visibleTests = allTests
             .Where(t => isHost || !t.IsHidden)
             .Select(t => new RoomTestDto(

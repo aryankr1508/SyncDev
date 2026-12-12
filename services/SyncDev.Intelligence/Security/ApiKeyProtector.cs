@@ -1,16 +1,22 @@
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace SyncDev.Intelligence.Security;
 
-public sealed class ApiKeyProtector
+public sealed partial class ApiKeyProtector
 {
     private readonly IDataProtector _protector;
+    private readonly ILogger<ApiKeyProtector> _logger;
 
-    public ApiKeyProtector(IDataProtectionProvider provider)
+    public ApiKeyProtector(
+        IDataProtectionProvider provider,
+        ILogger<ApiKeyProtector>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(provider);
         _protector = provider.CreateProtector("SyncDev.Intelligence.ProviderKeys.v1");
+        _logger = logger ?? NullLogger<ApiKeyProtector>.Instance;
     }
 
     public string Protect(string? rawApiKey)
@@ -34,9 +40,12 @@ public sealed class ApiKeyProtector
         {
             return _protector.Unprotect(protectedApiKey);
         }
-        catch (CryptographicException)
+        catch (CryptographicException ex)
         {
-            return string.Empty;
+            LogDecryptFailed(_logger, ex);
+            throw new InvalidOperationException(
+                "Stored provider API key could not be decrypted. Check DataProtection key persistence or re-save the key.",
+                ex);
         }
     }
 
@@ -58,4 +67,10 @@ public sealed class ApiKeyProtector
             : "key";
         return $"{prefix}-…{trimmed[^4..]}";
     }
+
+    [LoggerMessage(
+        EventId = 5001,
+        Level = LogLevel.Error,
+        Message = "Failed to decrypt stored provider API key using DataProtection key ring.")]
+    private static partial void LogDecryptFailed(ILogger logger, Exception exception);
 }

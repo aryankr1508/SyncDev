@@ -297,7 +297,7 @@ public sealed class RoomSyncContractTests : IClassFixture<RoomSyncContractTests.
             editPolicy = "host-only",
         });
 
-        // Participant cannot overwrite room code via run/test-run when host-only
+        // Participant cannot overwrite room code via run when host-only
         var runBypass = await client.PostAsJsonAsync("/api/room-sync", new
         {
             action = "run",
@@ -308,6 +308,18 @@ public sealed class RoomSyncContractTests : IClassFixture<RoomSyncContractTests.
             revision = "rev-bypass",
         });
         Assert.Equal(HttpStatusCode.Forbidden, runBypass.StatusCode);
+
+        // Client cannot forge test-run results via public /api/room-sync action
+        var forgedTestRun = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "test-run",
+            roomId = roomA,
+            clientId = "part-a",
+            clientToken = "part-a-secret",
+            passed = 40,
+            total = 40,
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, forgedTestRun.StatusCode);
 
         // Restoring a metadata-only settings event is rejected (400) and does not wipe code
         var badRestore = await client.PostAsJsonAsync("/api/room-sync", new

@@ -54,19 +54,13 @@ public sealed class ScorecardsController : ControllerBase
             return headerVal.ToString().Trim();
         }
 
-        if (Request.Query.TryGetValue("hostKey", out var queryVal)
-            && !string.IsNullOrWhiteSpace(queryVal.ToString()))
-        {
-            return queryVal.ToString().Trim();
-        }
-
+        // Never read hostKey from URL query strings to prevent exposure in access logs and Referer headers.
         return null;
     }
 
     [HttpGet("scorecard")]
     public async Task<IActionResult> GetScorecard(
         string roomId,
-        [FromQuery] string? hostKey,
         CancellationToken cancellationToken)
     {
         var room = await _db.Rooms
@@ -78,7 +72,7 @@ public sealed class ScorecardsController : ControllerBase
         }
 
         var userId = WorkspaceContextService.TryGetUserId(User);
-        if (!await _workspaceContext.IsRoomHostAsync(room, ResolveHostKey(hostKey), userId, cancellationToken))
+        if (!await _workspaceContext.IsRoomHostAsync(room, ResolveHostKey(null), userId, cancellationToken))
         {
             return Unauthorized(new { message = "Host key or workspace host sign-in required." });
         }
@@ -212,6 +206,15 @@ public sealed class ScorecardsController : ControllerBase
 
         _db.ReportShares.Add(share);
         await _db.SaveChangesAsync(cancellationToken);
+
+        await _workspaceContext.RecordAuditAsync(
+            "report.share_created",
+            userId?.ToString() ?? "host-key",
+            roomId,
+            room.WorkspaceId,
+            HttpContext.TraceIdentifier,
+            $"Created shareable report link expiring {share.ExpiresAt:O}",
+            cancellationToken);
 
         return Ok(new
         {

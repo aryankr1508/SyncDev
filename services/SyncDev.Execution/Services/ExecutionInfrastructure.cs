@@ -46,11 +46,40 @@ public sealed class ExecutionPostgresInboxStore : IInboxStore
     {
         ArgumentNullException.ThrowIfNull(action);
 
-        var isRelational = _db.Database.IsRelational();
-        await using var transaction = isRelational
-            ? await _db.Database.BeginTransactionAsync(cancellationToken)
-            : null;
+        if (!_db.Database.IsRelational())
+        {
+            return await ExecuteCoreAsync(messageId, consumerGroup, action, cancellationToken);
+        }
 
+        var strategy = _db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            _db.ChangeTracker.Clear();
+            await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+            try
+            {
+                var executed = await ExecuteCoreAsync(messageId, consumerGroup, action, cancellationToken);
+                if (executed)
+                {
+                    await transaction.CommitAsync(cancellationToken);
+                }
+
+                return executed;
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return false;
+            }
+        });
+    }
+
+    private async Task<bool> ExecuteCoreAsync(
+        string messageId,
+        string consumerGroup,
+        Func<CancellationToken, Task> action,
+        CancellationToken cancellationToken)
+    {
         var alreadyProcessed = await _db.InboxMessages
             .AsNoTracking()
             .AnyAsync(x => x.MessageId == messageId && x.ConsumerGroup == consumerGroup, cancellationToken);
@@ -68,26 +97,8 @@ public sealed class ExecutionPostgresInboxStore : IInboxStore
         });
 
         await action(cancellationToken);
-
-        try
-        {
-            await _db.SaveChangesAsync(cancellationToken);
-            if (transaction is not null)
-            {
-                await transaction.CommitAsync(cancellationToken);
-            }
-
-            return true;
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-        {
-            if (transaction is not null)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-            }
-
-            return false;
-        }
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
     }
 }
 
@@ -132,11 +143,45 @@ public sealed class ExecutionOutboxRelayHostedService : BackgroundService
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<ExecutionDbContext>();
 
-        var pending = await db.OutboxMessages
-            .Where(m => m.ProcessedAtUtc == null && m.Attempts < 10)
-            .OrderBy(m => m.CreatedAtUtc)
-            .Take(50)
-            .ToListAsync(cancellationToken);
+        var isNpgsql = db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+        if (!isNpgsql)
+        {
+            return await RelayBatchCoreAsync(db, useLock: false, cancellationToken);
+        }
+
+        var strategy = db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var count = await RelayBatchCoreAsync(db, useLock: true, cancellationToken);
+            if (count > 0)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+
+            return count;
+        });
+    }
+
+    private async Task<int> RelayBatchCoreAsync(ExecutionDbContext db, bool useLock, CancellationToken cancellationToken)
+    {
+        var pending = useLock
+            ? await db.OutboxMessages
+                .FromSqlRaw(
+                    """
+                    SELECT * FROM execution.outbox_messages
+                    WHERE processed_at_utc IS NULL AND attempts < 10
+                    ORDER BY created_at_utc
+                    LIMIT 50
+                    FOR UPDATE SKIP LOCKED
+                    """)
+                .ToListAsync(cancellationToken)
+            : await db.OutboxMessages
+                .Where(m => m.ProcessedAtUtc == null && m.Attempts < 10)
+                .OrderBy(m => m.CreatedAtUtc)
+                .Take(50)
+                .ToListAsync(cancellationToken);
 
         if (pending.Count == 0)
         {

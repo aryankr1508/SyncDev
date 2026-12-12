@@ -1,10 +1,11 @@
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using SyncDev.Domain.Primitives;
 using SyncDev.Intelligence.Data.Entities;
 
 namespace SyncDev.Intelligence.Data;
 
-public sealed class IntelligenceDbContext : DbContext
+public sealed class IntelligenceDbContext : DbContext, IDataProtectionKeyContext
 {
     public const string SchemaName = "ai";
 
@@ -23,6 +24,7 @@ public sealed class IntelligenceDbContext : DbContext
     public DbSet<AiRunEntity> AiRuns => Set<AiRunEntity>();
     public DbSet<AiRunStepEntity> AiRunSteps => Set<AiRunStepEntity>();
     public DbSet<IntelligenceInboxMessageEntity> InboxMessages => Set<IntelligenceInboxMessageEntity>();
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -170,6 +172,11 @@ public sealed class IntelligenceDbContext : DbContext
             entity.HasKey(x => new { x.MessageId, x.ConsumerGroup });
             entity.Property(x => x.MessageId).HasMaxLength(160);
             entity.Property(x => x.ConsumerGroup).HasMaxLength(120);
+        });
+
+        modelBuilder.Entity<DataProtectionKey>(entity =>
+        {
+            entity.ToTable("data_protection_keys");
         });
     }
 }

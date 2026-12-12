@@ -1,3 +1,4 @@
+using Grpc.Core;
 using Grpc.Net.Client;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -8,6 +9,7 @@ using SyncDev.Contracts.Execution.V1;
 using SyncDev.Execution;
 using SyncDev.Execution.Data;
 using SyncDev.Execution.Services;
+using SyncDev.ServiceDefaults;
 using Testcontainers.PostgreSql;
 using Xunit;
 
@@ -52,7 +54,13 @@ public sealed class ExecutionPostgresIntegrationTests : IAsyncLifetime
             IsHidden = false,
         });
 
-        var reply = await client.EvaluateAsync(evalRequest);
+        var tokenService = factory.Services.GetRequiredService<ServiceTokenService>();
+        var headers = new Metadata
+        {
+            { "Authorization", $"Bearer {tokenService.IssueToken("syncdev-execution")}" },
+        };
+
+        var reply = await client.EvaluateAsync(evalRequest, headers);
         Assert.True(reply.Verified);
         Assert.Equal(1, reply.PassedCount);
 
@@ -78,6 +86,7 @@ public sealed class ExecutionPostgresIntegrationTests : IAsyncLifetime
             builder.UseSetting("ConnectionStrings:syncdev", _connectionString);
             builder.UseSetting("Database:MigrateOnStartup", "true");
             builder.UseSetting("Messaging:Transport", "InMemory");
+            builder.UseSetting("Services:InternalAuthKey", "integration-test-internal-jwt-signing-key-32bytes!");
             builder.ConfigureServices(services =>
             {
                 services.RemoveAll<IExecutionRunner>();

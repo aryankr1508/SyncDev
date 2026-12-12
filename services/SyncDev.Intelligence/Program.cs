@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
 using SyncDev.Intelligence.Data;
@@ -11,13 +12,14 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddSyncDevServiceDefaults();
 builder.Services.AddSyncDevMessaging(builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
-builder.Services.AddDataProtection();
 builder.Services.AddSingleton<ApiKeyProtector>();
 builder.Services.AddSingleton<SsrfUrlGuard>();
 builder.Services.AddHttpClient("ai-provider", client =>
-{
-    client.Timeout = TimeSpan.FromSeconds(45);
-});
+    {
+        client.Timeout = TimeSpan.FromSeconds(45);
+    })
+    .ConfigurePrimaryHttpMessageHandler(sp =>
+        sp.GetRequiredService<SsrfUrlGuard>().CreateSafeSocketsHttpHandler());
 builder.Services.AddScoped<IProviderAdapter, DefaultProviderAdapter>();
 builder.Services.AddScoped<ModelRouterService>();
 
@@ -35,6 +37,10 @@ builder.Services.AddDbContext<IntelligenceDbContext>((sp, options) =>
             npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", IntelligenceDbContext.SchemaName))
         .UseSnakeCaseNamingConvention();
 });
+
+builder.Services.AddDataProtection()
+    .SetApplicationName("SyncDev.Intelligence")
+    .PersistKeysToDbContext<IntelligenceDbContext>();
 
 if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("syncdev")))
 {
@@ -73,6 +79,7 @@ if (migrateOnly || app.Environment.IsDevelopment() || builder.Configuration.GetV
 }
 
 app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseServiceJwtProtection("syncdev-intelligence");
 app.MapGrpcService<IntelligenceGrpcService>();
 app.MapGet("/mcp", () => Results.Ok(new
 {

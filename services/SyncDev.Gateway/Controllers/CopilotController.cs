@@ -14,23 +14,31 @@ namespace SyncDev.Gateway.Controllers;
 
 [ApiController]
 [Route("api/rooms/{roomId}/copilot")]
-public sealed class CopilotController : ControllerBase
+public sealed partial class CopilotController : ControllerBase
 {
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
     private readonly RoomSyncService _roomSync;
+    private readonly WorkspaceContextService _workspaceContext;
     private readonly IntelligenceGrpc.IntelligenceGrpcClient _intelligence;
     private readonly IHubContext<RoomHub> _hubContext;
     private readonly RoomConnectionTracker _tracker;
+    private readonly ILogger<CopilotController> _logger;
 
     public CopilotController(
         RoomSyncService roomSync,
+        WorkspaceContextService workspaceContext,
         IntelligenceGrpc.IntelligenceGrpcClient intelligence,
         IHubContext<RoomHub> hubContext,
-        RoomConnectionTracker tracker)
+        RoomConnectionTracker tracker,
+        ILogger<CopilotController> logger)
     {
         _roomSync = roomSync;
+        _workspaceContext = workspaceContext;
         _intelligence = intelligence;
         _hubContext = hubContext;
         _tracker = tracker;
+        _logger = logger;
     }
 
     public sealed record CopilotChatPostRequest(
@@ -296,27 +304,77 @@ public sealed class CopilotController : ControllerBase
         [FromBody] ApplyProposalRequest request,
         CancellationToken cancellationToken)
     {
-        if (request is null || request.Hunks is null || request.Hunks.Count == 0)
+        if (request is null || string.IsNullOrWhiteSpace(request.ProposalId))
         {
-            return BadRequest(new { message = "Edit hunks are required." });
+            return BadRequest(new { message = "A server-issued proposalId is required." });
+        }
+
+        var proposalId = request.ProposalId.Trim();
+        ProposalDetailsResponse storedProposal;
+        try
+        {
+            storedProposal = await _intelligence.GetProposalAsync(
+                new GetProposalRequest
+                {
+                    ProposalId = proposalId,
+                    RoomId = roomId,
+                },
+                cancellationToken: cancellationToken);
+        }
+        catch (RpcException ex)
+        {
+            LogIntelligenceFailure(_logger, ex, "GetProposal", roomId);
+            return MapRpcError(ex);
+        }
+
+        if (!storedProposal.Found)
+        {
+            return NotFound(new { message = "AI proposal was not found for this room." });
+        }
+
+        if (!string.Equals(storedProposal.Status, "pending", StringComparison.OrdinalIgnoreCase))
+        {
+            return Conflict(new { message = $"Proposal cannot be applied because its status is '{storedProposal.Status}'." });
+        }
+
+        List<EditHunk>? storedHunks;
+        try
+        {
+            storedHunks = JsonSerializer.Deserialize<List<EditHunk>>(storedProposal.HunksJson, JsonOptions);
+        }
+        catch (JsonException)
+        {
+            storedHunks = null;
+        }
+
+        if (storedHunks is null || storedHunks.Count == 0)
+        {
+            return BadRequest(new { message = "Stored proposal contains no valid hunks." });
         }
 
         try
         {
             var correlationId = Activity.Current?.TraceId.ToString() ?? HttpContext.TraceIdentifier;
-            var proposalId = string.IsNullOrWhiteSpace(request.ProposalId) ? $"prop-{Guid.NewGuid():N}" : request.ProposalId;
 
             var (state, anchoredLine) = await _roomSync.ApplyAiPatchAsync(
                 roomId,
                 request.ClientId,
                 request.ClientToken,
                 proposalId,
-                request.Hunks,
+                storedHunks,
                 request.Summary,
                 correlationId,
                 cancellationToken);
 
             await TryUpdateProposalStatusAsync(proposalId, roomId, "applied", request.ClientId, cancellationToken);
+            await _workspaceContext.RecordAuditAsync(
+                "ai.patch_applied",
+                request.ClientId,
+                roomId,
+                workspaceId: null,
+                correlationId,
+                $"Applied server proposal {proposalId} at line {anchoredLine}",
+                cancellationToken);
 
             await _hubContext.Clients.Group($"room:{roomId}")
                 .SendAsync("code-change", new { code = state.Code, revision = state.Revision, origin = "+ai-apply" }, cancellationToken);
@@ -325,10 +383,9 @@ public sealed class CopilotController : ControllerBase
             {
                 try
                 {
-                    var memberState = await _roomSync.GetAuthenticatedRoomStateAsync(
+                    var memberState = await _roomSync.GetRoomStateForMemberAsync(
                         member.RoomId,
                         member.ClientId,
-                        member.ClientToken,
                         cancellationToken);
                     await _hubContext.Clients.Client(member.ConnectionId).SendAsync("session-state", memberState, cancellationToken);
                 }
@@ -347,9 +404,9 @@ public sealed class CopilotController : ControllerBase
         }
         catch (RoomSyncException ex)
         {
-            if (ex.StatusCode == StatusCodes.Status409Conflict && !string.IsNullOrWhiteSpace(request.ProposalId))
+            if (ex.StatusCode == StatusCodes.Status409Conflict)
             {
-                await TryUpdateProposalStatusAsync(request.ProposalId, roomId, "stale", request.ClientId, cancellationToken);
+                await TryUpdateProposalStatusAsync(proposalId, roomId, "stale", request.ClientId, cancellationToken);
             }
 
             return StatusCode(ex.StatusCode, new { message = ex.Message });
@@ -378,9 +435,15 @@ public sealed class CopilotController : ControllerBase
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
-            // Best-effort status sync to Intelligence ledger; room patch result takes precedence.
+            LogIntelligenceFailure(_logger, ex, "UpdateProposalStatus", roomId);
         }
     }
+
+    [LoggerMessage(
+        EventId = 4201,
+        Level = LogLevel.Warning,
+        Message = "Intelligence gRPC operation {Operation} failed for room {RoomId}")]
+    private static partial void LogIntelligenceFailure(ILogger logger, Exception exception, string operation, string roomId);
 
     private ObjectResult MapRpcError(RpcException ex) => ex.StatusCode switch
     {

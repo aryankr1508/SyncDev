@@ -1,10 +1,11 @@
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using SyncDev.Domain.Primitives;
 using SyncDev.Gateway.Data.Entities;
 
 namespace SyncDev.Gateway.Data;
 
-public sealed class CoreDbContext : DbContext
+public sealed class CoreDbContext : DbContext, IDataProtectionKeyContext
 {
     public const string SchemaName = "core";
     private readonly ITenantAccessor? _tenantAccessor;
@@ -28,6 +29,8 @@ public sealed class CoreDbContext : DbContext
     public DbSet<ProblemTestEntity> ProblemTests => Set<ProblemTestEntity>();
     public DbSet<ScorecardEntity> Scorecards => Set<ScorecardEntity>();
     public DbSet<ReportShareEntity> ReportShares => Set<ReportShareEntity>();
+    public DbSet<AuditLogEntity> AuditLogs => Set<AuditLogEntity>();
+    public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -234,10 +237,11 @@ public sealed class CoreDbContext : DbContext
                 .WithMany(w => w.Problems)
                 .HasForeignKey(x => x.WorkspaceId)
                 .OnDelete(DeleteBehavior.Cascade);
+            // Fail closed: return zero workspace-scoped problem rows when no active tenant is resolved.
             entity.HasQueryFilter(p =>
-                _tenantAccessor == null
-                || _tenantAccessor.CurrentWorkspaceId == null
-                || p.WorkspaceId == _tenantAccessor.CurrentWorkspaceId);
+                _tenantAccessor != null
+                && _tenantAccessor.CurrentWorkspaceId != null
+                && p.WorkspaceId == _tenantAccessor.CurrentWorkspaceId);
         });
 
         modelBuilder.Entity<ProblemFileEntity>(entity =>
@@ -251,9 +255,9 @@ public sealed class CoreDbContext : DbContext
                 .HasForeignKey(x => x.ProblemId)
                 .OnDelete(DeleteBehavior.Cascade);
             entity.HasQueryFilter(f =>
-                _tenantAccessor == null
-                || _tenantAccessor.CurrentWorkspaceId == null
-                || f.Problem.WorkspaceId == _tenantAccessor.CurrentWorkspaceId);
+                _tenantAccessor != null
+                && _tenantAccessor.CurrentWorkspaceId != null
+                && f.Problem.WorkspaceId == _tenantAccessor.CurrentWorkspaceId);
         });
 
         modelBuilder.Entity<ProblemTestEntity>(entity =>
@@ -268,9 +272,9 @@ public sealed class CoreDbContext : DbContext
                 .HasForeignKey(x => x.ProblemId)
                 .OnDelete(DeleteBehavior.Cascade);
             entity.HasQueryFilter(t =>
-                _tenantAccessor == null
-                || _tenantAccessor.CurrentWorkspaceId == null
-                || t.Problem.WorkspaceId == _tenantAccessor.CurrentWorkspaceId);
+                _tenantAccessor != null
+                && _tenantAccessor.CurrentWorkspaceId != null
+                && t.Problem.WorkspaceId == _tenantAccessor.CurrentWorkspaceId);
         });
 
         modelBuilder.Entity<ScorecardEntity>(entity =>
@@ -319,6 +323,23 @@ public sealed class CoreDbContext : DbContext
                 .WithMany(r => r.ReportShares)
                 .HasForeignKey(x => x.RoomId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<AuditLogEntity>(entity =>
+        {
+            entity.ToTable("audit_logs");
+            entity.HasKey(x => x.AuditId);
+            entity.Property(x => x.EventType).HasMaxLength(64);
+            entity.Property(x => x.ActorId).HasMaxLength(128).HasDefaultValue(string.Empty);
+            entity.Property(x => x.RoomId).HasMaxLength(SessionLimits.RoomIdMaxLength).HasDefaultValue(string.Empty);
+            entity.Property(x => x.CorrelationId).HasMaxLength(128).HasDefaultValue(string.Empty);
+            entity.Property(x => x.Detail).HasMaxLength(1000).HasDefaultValue(string.Empty);
+            entity.HasIndex(x => new { x.EventType, x.CreatedAt }).HasDatabaseName("audit_logs_type_created_idx");
+        });
+
+        modelBuilder.Entity<DataProtectionKey>(entity =>
+        {
+            entity.ToTable("data_protection_keys");
         });
     }
 }

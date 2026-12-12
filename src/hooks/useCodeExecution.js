@@ -113,7 +113,7 @@ export const useCodeExecution = () => {
         if (activeRef.current) activeRef.current.cancel();
         dispatch({ type: 'START' });
 
-        if (roomId && clientId && clientToken && process.env.REACT_APP_SYNC_TRANSPORT === 'signalr') {
+        if (roomId && clientId && clientToken && (process.env.REACT_APP_SYNC_TRANSPORT || 'signalr') === 'signalr') {
             const abortController = new AbortController();
             activeRef.current = { cancel: () => abortController.abort() };
             try {

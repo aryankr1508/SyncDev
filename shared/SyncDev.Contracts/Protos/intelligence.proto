@@ -15,6 +15,7 @@ service IntelligenceGrpc {
   rpc SaveModelRoute (SaveModelRouteRequest) returns (OperationAck);
   rpc SaveBudget (SaveBudgetRequest) returns (OperationAck);
   rpc ListThreadMessages (ThreadQueryRequest) returns (ThreadMessagesResponse);
+  rpc GetProposal (GetProposalRequest) returns (ProposalDetailsResponse);
   rpc UpdateProposalStatus (UpdateProposalStatusRequest) returns (OperationAck);
 }
 
@@ -187,6 +188,21 @@ message CopilotMessageDto {
 
 message ThreadMessagesResponse {
   repeated CopilotMessageDto messages = 1;
+}
+
+message GetProposalRequest {
+  string proposal_id = 1;
+  string room_id = 2;
+}
+
+message ProposalDetailsResponse {
+  bool found = 1;
+  string proposal_id = 2;
+  string room_id = 3;
+  string status = 4;
+  string base_revision = 5;
+  string language = 6;
+  string hunks_json = 7;
 }
 
 message UpdateProposalStatusRequest {

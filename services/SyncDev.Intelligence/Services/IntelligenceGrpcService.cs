@@ -255,8 +255,9 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
             var content = completion.Content;
             if (kind is "inline-edit" or "fix-chip")
             {
+                var proposalId = $"prop-{Guid.NewGuid():N}";
                 var proposal = TryNormalizeProposal(
-                    $"prop-{Guid.NewGuid():N}",
+                    proposalId,
                     string.Empty,
                     request.Language,
                     request.Code,
@@ -265,6 +266,19 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
                 {
                     content = proposal.Plan;
                     proposalJson = JsonSerializer.Serialize(proposal, JsonOptions);
+
+                    _db.AiProposals.Add(new AiProposalEntity
+                    {
+                        ProposalId = proposalId,
+                        RoomId = request.RoomId,
+                        ThreadId = $"assist:{request.RoomId}:{request.ClientId}",
+                        BaseRevision = string.Empty,
+                        Language = request.Language,
+                        HunksJson = JsonSerializer.Serialize(proposal.Hunks, JsonOptions),
+                        Status = "pending",
+                        CreatedAt = _timeProvider.GetUtcNow(),
+                    });
+                    await _db.SaveChangesAsync(context.CancellationToken);
                 }
             }
 
@@ -357,16 +371,17 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
     public override async Task<ProviderSummary> SaveProvider(SaveProviderRequest request, ServerCallContext context)
     {
         var providerType = NormalizeProviderType(request.ProviderType);
-        var isLocal = providerType == "ollama";
         var baseUrl = string.IsNullOrWhiteSpace(request.BaseUrl)
             ? DefaultBaseUrlFor(providerType)
             : request.BaseUrl.Trim();
 
-        var ssrfCheck = await _ssrfGuard.ValidateAsync(baseUrl, isLocal, context.CancellationToken);
+        var ssrfCheck = await _ssrfGuard.ValidateAsync(baseUrl, false, context.CancellationToken);
         if (!ssrfCheck.Allowed)
         {
             throw new RpcException(new Status(StatusCode.InvalidArgument, ssrfCheck.Error ?? "Invalid provider URL."));
         }
+
+        var isLocal = _ssrfGuard.IsAllowlistedLocalHost(ssrfCheck.ValidatedUri!.DnsSafeHost);
 
         var entity = new ProviderConnectionEntity
         {
@@ -440,17 +455,17 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
             }
         }
 
-        var isLocal = providerType == "ollama";
-        var ssrfCheck = await _ssrfGuard.ValidateAsync(baseUrl, isLocal, ct);
+        var ssrfCheck = await _ssrfGuard.ValidateAsync(baseUrl, false, ct);
         if (!ssrfCheck.Allowed)
         {
             return new TestProviderResponse { Ok = false, Message = ssrfCheck.Error ?? "Blocked URL." };
         }
 
+        var isLocal = _ssrfGuard.IsAllowlistedLocalHost(ssrfCheck.ValidatedUri!.DnsSafeHost);
         var target = new ProviderTarget(
             request.ProviderConnectionId,
             providerType,
-            ssrfCheck.ValidatedUri!.ToString().TrimEnd('/'),
+            ssrfCheck.ValidatedUri.ToString().TrimEnd('/'),
             apiKey,
             ModelRouterService.DefaultModelFor(providerType, "chat"),
             isLocal);
@@ -556,6 +571,29 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
             CreatedAtUtc = m.CreatedAt.ToString("O"),
         }));
         return resp;
+    }
+
+    public override async Task<ProposalDetailsResponse> GetProposal(GetProposalRequest request, ServerCallContext context)
+    {
+        var proposal = await _db.AiProposals
+            .AsNoTracking()
+            .FirstOrDefaultAsync(p => p.ProposalId == request.ProposalId && p.RoomId == request.RoomId, context.CancellationToken);
+
+        if (proposal is null)
+        {
+            return new ProposalDetailsResponse { Found = false };
+        }
+
+        return new ProposalDetailsResponse
+        {
+            Found = true,
+            ProposalId = proposal.ProposalId,
+            RoomId = proposal.RoomId,
+            Status = proposal.Status,
+            BaseRevision = proposal.BaseRevision,
+            Language = proposal.Language,
+            HunksJson = proposal.HunksJson,
+        };
     }
 
     public override async Task<OperationAck> UpdateProposalStatus(UpdateProposalStatusRequest request, ServerCallContext context)

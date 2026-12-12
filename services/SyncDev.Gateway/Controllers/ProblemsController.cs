@@ -100,6 +100,8 @@ public sealed class ProblemsController : ControllerBase
             return Forbid();
         }
 
+        var canAuthor = PlanCatalog.CanAuthorProblems(auth.Value.Membership.Role);
+
         var problem = await _db.Problems
             .AsNoTracking()
             .Include(p => p.Tests.OrderBy(t => t.SortOrder))
@@ -110,6 +112,18 @@ public sealed class ProblemsController : ControllerBase
         {
             return NotFound();
         }
+
+        // Redact hidden test inputs and expected outputs for non-author viewers.
+        var tests = problem.Tests
+            .Where(t => canAuthor || !t.IsHidden)
+            .Select(t => new
+            {
+                problemTestId = t.ProblemTestId,
+                label = t.Label,
+                stdin = t.Stdin,
+                expectedOutput = t.ExpectedOutput,
+                isHidden = t.IsHidden,
+            });
 
         return Ok(new
         {
@@ -122,14 +136,8 @@ public sealed class ProblemsController : ControllerBase
             defaultLanguage = problem.DefaultLanguage,
             difficulty = problem.Difficulty,
             starterCode = problem.StarterCode,
-            tests = problem.Tests.Select(t => new
-            {
-                problemTestId = t.ProblemTestId,
-                label = t.Label,
-                stdin = t.Stdin,
-                expectedOutput = t.ExpectedOutput,
-                isHidden = t.IsHidden,
-            }),
+            hiddenTestCount = problem.Tests.Count(t => t.IsHidden),
+            tests,
             updatedAt = problem.UpdatedAt,
         });
     }

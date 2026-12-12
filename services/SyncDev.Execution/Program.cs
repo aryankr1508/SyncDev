@@ -68,6 +68,7 @@ if (migrateOnly || app.Environment.IsDevelopment() || builder.Configuration.GetV
 }
 
 app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseServiceJwtProtection("syncdev-execution");
 app.MapGrpcService<ExecutionGrpcService>();
 app.MapSyncDevDefaultEndpoints();
 

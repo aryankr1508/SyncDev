@@ -79,7 +79,6 @@ public sealed class ReportsController : Controller
     public async Task<IActionResult> RoomReport(
         string roomId,
         [FromQuery] string? token,
-        [FromQuery] string? hostKey,
         CancellationToken cancellationToken)
     {
         var room = await _db.Rooms
@@ -93,9 +92,10 @@ public sealed class ReportsController : Controller
 
         var now = _timeProvider.GetUtcNow();
         var userId = WorkspaceContextService.TryGetUserId(User);
-        var effectiveHostKey = hostKey ?? Request.Headers["x-syncdev-host-key"].FirstOrDefault();
+        var effectiveHostKey = Request.Headers["x-syncdev-host-key"].FirstOrDefault();
 
-        var authorized = await _workspaceContext.IsRoomHostAsync(room, effectiveHostKey, userId, cancellationToken);
+        var isHost = await _workspaceContext.IsRoomHostAsync(room, effectiveHostKey, userId, cancellationToken);
+        var authorized = isHost;
         if (!authorized && !string.IsNullOrWhiteSpace(token))
         {
             var activeShares = await _db.ReportShares
@@ -141,10 +141,10 @@ public sealed class ReportsController : Controller
             .ToList();
 
         ReportEvaluationVm? latestEval = null;
-        var lastTestRun = eventsRaw.LastOrDefault(e => e.EventType == "test-run");
-        if (lastTestRun is not null)
+        var lastVerifiedTestRun = eventsRaw.LastOrDefault(e => e.EventType == "test-run" && IsVerifiedEvaluationEvent(e.MetadataJson));
+        if (lastVerifiedTestRun is not null)
         {
-            latestEval = ParseEvaluationMetadata(lastTestRun.MetadataJson, lastTestRun.Revision);
+            latestEval = ParseEvaluationMetadata(lastVerifiedTestRun.MetadataJson, lastVerifiedTestRun.Revision, isHost);
         }
 
         string? problemTitle = null;
@@ -207,7 +207,28 @@ public sealed class ReportsController : Controller
         return View("RoomReport", vm);
     }
 
-    private static ReportEvaluationVm? ParseEvaluationMetadata(string? json, string revision)
+    private static bool IsVerifiedEvaluationEvent(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            return root.TryGetProperty("verified", out var v) && v.ValueKind == JsonValueKind.True
+                && root.TryGetProperty("evaluationId", out var eid) && !string.IsNullOrWhiteSpace(eid.GetString())
+                && root.TryGetProperty("codeSha256", out var cs) && !string.IsNullOrWhiteSpace(cs.GetString());
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static ReportEvaluationVm? ParseEvaluationMetadata(string? json, string revision, bool includeTestsSha)
     {
         if (string.IsNullOrWhiteSpace(json))
         {
@@ -227,7 +248,7 @@ public sealed class ReportsController : Controller
                 HiddenPassed: root.TryGetProperty("hiddenPassed", out var hp) ? hp.GetInt32() : 0,
                 HiddenTotal: root.TryGetProperty("hiddenTotal", out var ht) ? ht.GetInt32() : 0,
                 CodeSha256: root.TryGetProperty("codeSha256", out var cs) ? cs.GetString() ?? string.Empty : string.Empty,
-                TestsSha256: root.TryGetProperty("testsSha256", out var ts) ? ts.GetString() ?? string.Empty : string.Empty,
+                TestsSha256: includeTestsSha && root.TryGetProperty("testsSha256", out var ts) ? ts.GetString() ?? string.Empty : string.Empty,
                 Revision: revision);
         }
         catch (JsonException)

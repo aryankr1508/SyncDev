@@ -143,8 +143,15 @@ export const startCodeExecution = (request, onOutput) => {
     if (normalized.language === 'json' || normalized.language === 'yaml') return { promise: runValidation(normalized), cancel: () => {} };
     if (REMOTE_LANGUAGES.has(normalized.language)) {
         const controller = new AbortController();
+        const remotePayload = {
+            ...normalized,
+            ...(request.roomId ? { roomId: String(request.roomId) } : {}),
+            ...(request.clientId ? { clientId: String(request.clientId) } : {}),
+            ...(request.clientToken ? { clientToken: String(request.clientToken) } : {}),
+            ...(request.revision ? { revision: String(request.revision) } : {}),
+        };
         return {
-            promise: runRemote(normalized, controller.signal),
+            promise: runRemote(remotePayload, controller.signal),
             cancel: () => controller.abort(),
         };
     }

@@ -139,7 +139,19 @@ public sealed class ReplayController : ControllerBase
             var isHost = callerRole == RoomRole.Host;
             var expectedById = allTests.ToDictionary(t => t.TestId, t => t.ExpectedOutput, StringComparer.Ordinal);
             var durationMs = evalReply.Results.Sum(r => r.DurationMs);
-            var summaryLines = evalReply.Results.Select(r => $"{(r.Passed ? "✓" : "✕")} {r.Label} ({r.DurationMs}ms)");
+            var visibleResults = evalReply.Results.Where(r => !r.IsHidden).ToList();
+            var hiddenResults = evalReply.Results.Where(r => r.IsHidden).ToList();
+            var visiblePassed = visibleResults.Count(r => r.Passed);
+            var hiddenPassed = hiddenResults.Count(r => r.Passed);
+
+            var summaryLines = visibleResults
+                .Select(r => $"{(r.Passed ? "✓" : "✕")} {r.Label} ({r.DurationMs}ms)")
+                .ToList();
+            if (hiddenResults.Count > 0)
+            {
+                summaryLines.Add($"Hidden suite: {hiddenPassed}/{hiddenResults.Count} passed");
+            }
+
             var summaryStdout = $"{string.Join('\n', summaryLines)}\n\n{evalReply.PassedCount}/{evalReply.TotalCount} tests passed.\n";
             var passedAll = evalReply.PassedCount == evalReply.TotalCount;
 
@@ -147,25 +159,25 @@ public sealed class ReplayController : ControllerBase
                 ?? Activity.Current?.TraceId.ToString()
                 ?? Guid.NewGuid().ToString("N");
 
-            await _roomSync.ExecuteActionAsync(
-                new RoomSyncPostRequest
-                {
-                    Action = "test-run",
-                    RoomId = normalizedRoomId,
-                    ClientId = clientId,
-                    ClientToken = clientToken,
-                    Source = source,
-                    Revision = revision,
-                    Language = language,
-                    Status = passedAll ? "success" : "error",
-                    ExitCode = passedAll ? 0 : 1,
-                    Duration = durationMs,
-                    Stdout = summaryStdout,
-                    Stderr = string.Empty,
-                    Total = evalReply.TotalCount,
-                    Passed = evalReply.PassedCount,
-                    EventId = request?.EventId,
-                },
+            await _roomSync.RecordVerifiedEvaluationAsync(
+                normalizedRoomId,
+                clientId,
+                clientToken,
+                source,
+                language,
+                revision,
+                evalReply.EvaluationId,
+                evalReply.CodeSha256,
+                evalReply.TestsSha256,
+                visiblePassed,
+                visibleResults.Count,
+                hiddenPassed,
+                hiddenResults.Count,
+                evalReply.PassedCount,
+                evalReply.TotalCount,
+                durationMs,
+                summaryStdout,
+                request?.EventId,
                 correlationId,
                 cancellationToken);
 
@@ -174,10 +186,9 @@ public sealed class ReplayController : ControllerBase
             {
                 try
                 {
-                    var memberState = await _roomSync.GetAuthenticatedRoomStateAsync(
+                    var memberState = await _roomSync.GetRoomStateForMemberAsync(
                         member.RoomId,
                         member.ClientId,
-                        member.ClientToken,
                         cancellationToken);
                     await _hubContext.Clients.Client(member.ConnectionId).SendAsync("session-state", memberState, cancellationToken);
                 }
@@ -186,25 +197,28 @@ public sealed class ReplayController : ControllerBase
                 }
             }
 
-            // Redact hidden test expectations/outputs for non-hosts.
-            var testResults = evalReply.Results.Select(r => new
-            {
-                id = r.TestId,
-                label = r.Label,
-                hidden = r.IsHidden,
-                passed = r.Passed,
-                status = r.Status,
-                duration = r.DurationMs,
-                actual = !isHost && r.IsHidden ? string.Empty : r.ActualOutputRedacted,
-                expected = !isHost && r.IsHidden ? string.Empty : expectedById.GetValueOrDefault(r.TestId, string.Empty),
-                stderr = !isHost && r.IsHidden ? string.Empty : r.StderrRedacted,
-            });
+            // Redact hidden tests completely from per-test details and strip testsSha256 for non-hosts
+            // so per-test pass/fail or timing cannot leak hidden inputs bit by bit.
+            var testResults = evalReply.Results
+                .Where(r => isHost || !r.IsHidden)
+                .Select(r => new
+                {
+                    id = r.TestId,
+                    label = r.Label,
+                    hidden = r.IsHidden,
+                    passed = r.Passed,
+                    status = r.Status,
+                    duration = r.DurationMs,
+                    actual = r.ActualOutputRedacted,
+                    expected = expectedById.GetValueOrDefault(r.TestId, string.Empty),
+                    stderr = r.StderrRedacted,
+                });
 
             return Ok(new
             {
                 evaluationId = evalReply.EvaluationId,
                 codeSha256 = evalReply.CodeSha256,
-                testsSha256 = evalReply.TestsSha256,
+                testsSha256 = isHost ? evalReply.TestsSha256 : string.Empty,
                 verified = evalReply.Verified,
                 status = passedAll ? "success" : "error",
                 exitCode = passedAll ? 0 : 1,
@@ -213,6 +227,8 @@ public sealed class ReplayController : ControllerBase
                 stderr = string.Empty,
                 total = evalReply.TotalCount,
                 passed = evalReply.PassedCount,
+                hiddenTotal = evalReply.Results.Count(r => r.IsHidden),
+                hiddenPassed = evalReply.Results.Count(r => r.IsHidden && r.Passed),
                 testResults,
             });
         }

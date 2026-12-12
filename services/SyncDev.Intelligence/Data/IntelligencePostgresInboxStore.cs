@@ -24,11 +24,40 @@ public sealed class IntelligencePostgresInboxStore : IInboxStore
     {
         ArgumentNullException.ThrowIfNull(action);
 
-        var isRelational = _db.Database.IsRelational();
-        await using var transaction = isRelational
-            ? await _db.Database.BeginTransactionAsync(cancellationToken)
-            : null;
+        if (!_db.Database.IsRelational())
+        {
+            return await ExecuteCoreAsync(messageId, consumerGroup, action, cancellationToken);
+        }
 
+        var strategy = _db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            _db.ChangeTracker.Clear();
+            await using var transaction = await _db.Database.BeginTransactionAsync(cancellationToken);
+            try
+            {
+                var executed = await ExecuteCoreAsync(messageId, consumerGroup, action, cancellationToken);
+                if (executed)
+                {
+                    await transaction.CommitAsync(cancellationToken);
+                }
+
+                return executed;
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                await transaction.RollbackAsync(cancellationToken);
+                return false;
+            }
+        });
+    }
+
+    private async Task<bool> ExecuteCoreAsync(
+        string messageId,
+        string consumerGroup,
+        Func<CancellationToken, Task> action,
+        CancellationToken cancellationToken)
+    {
         var alreadyProcessed = await _db.InboxMessages
             .AsNoTracking()
             .AnyAsync(x => x.MessageId == messageId && x.ConsumerGroup == consumerGroup, cancellationToken);
@@ -46,25 +75,7 @@ public sealed class IntelligencePostgresInboxStore : IInboxStore
         });
 
         await action(cancellationToken);
-
-        try
-        {
-            await _db.SaveChangesAsync(cancellationToken);
-            if (transaction is not null)
-            {
-                await transaction.CommitAsync(cancellationToken);
-            }
-
-            return true;
-        }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
-        {
-            if (transaction is not null)
-            {
-                await transaction.RollbackAsync(cancellationToken);
-            }
-
-            return false;
-        }
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
     }
 }

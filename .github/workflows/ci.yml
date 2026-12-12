@@ -51,4 +51,5 @@ jobs:
       - name: Validate production Compose manifest
         env:
           POSTGRES_PASSWORD: ci-validation-placeholder
+          SERVICES_INTERNAL_AUTH_KEY: ci-validation-service-auth-key-32bytes-minimum
         run: docker compose -f deploy/compose.yaml config --quiet

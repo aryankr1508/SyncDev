@@ -67,11 +67,45 @@ public sealed class OutboxRelayHostedService : BackgroundService
         using var scope = _scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<CoreDbContext>();
 
-        var pending = await db.OutboxMessages
-            .Where(m => m.ProcessedAtUtc == null && m.Attempts < 10)
-            .OrderBy(m => m.CreatedAtUtc)
-            .Take(50)
-            .ToListAsync(cancellationToken);
+        var isNpgsql = db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
+        if (!isNpgsql)
+        {
+            return await RelayBatchCoreAsync(db, useLock: false, cancellationToken);
+        }
+
+        var strategy = db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var count = await RelayBatchCoreAsync(db, useLock: true, cancellationToken);
+            if (count > 0)
+            {
+                await transaction.CommitAsync(cancellationToken);
+            }
+
+            return count;
+        });
+    }
+
+    private async Task<int> RelayBatchCoreAsync(CoreDbContext db, bool useLock, CancellationToken cancellationToken)
+    {
+        var pending = useLock
+            ? await db.OutboxMessages
+                .FromSqlRaw(
+                    """
+                    SELECT * FROM core.outbox_messages
+                    WHERE processed_at_utc IS NULL AND attempts < 10
+                    ORDER BY created_at_utc
+                    LIMIT 50
+                    FOR UPDATE SKIP LOCKED
+                    """)
+                .ToListAsync(cancellationToken)
+            : await db.OutboxMessages
+                .Where(m => m.ProcessedAtUtc == null && m.Attempts < 10)
+                .OrderBy(m => m.CreatedAtUtc)
+                .Take(50)
+                .ToListAsync(cancellationToken);
 
         if (pending.Count == 0)
         {

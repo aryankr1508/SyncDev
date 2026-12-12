@@ -3,12 +3,15 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using SyncDev.Contracts.Execution.V1;
 using SyncDev.Domain.Primitives;
+using SyncDev.Gateway.Services;
 
 namespace SyncDev.Gateway.Controllers;
 
 public sealed class ExecuteHttpRequest
 {
     public string? RoomId { get; set; }
+    public string? ClientId { get; set; }
+    public string? ClientToken { get; set; }
     public string? Revision { get; set; }
     public string? Language { get; set; }
     public string? Source { get; set; }
@@ -28,10 +31,14 @@ public sealed class ExecuteController : ControllerBase
     };
 
     private readonly ExecutionGrpc.ExecutionGrpcClient _executionClient;
+    private readonly RoomSyncService _roomSync;
 
-    public ExecuteController(ExecutionGrpc.ExecutionGrpcClient executionClient)
+    public ExecuteController(
+        ExecutionGrpc.ExecutionGrpcClient executionClient,
+        RoomSyncService roomSync)
     {
         _executionClient = executionClient;
+        _roomSync = roomSync;
     }
 
     [HttpPost]
@@ -41,6 +48,35 @@ public sealed class ExecuteController : ControllerBase
         CancellationToken cancellationToken)
     {
         Response.Headers.CacheControl = "no-store";
+
+        var normalizedRoomId = RoomPolicies.Normalize(request?.RoomId, SessionLimits.RoomIdMaxLength);
+        if (User.Identity?.IsAuthenticated != true)
+        {
+            if (string.IsNullOrWhiteSpace(normalizedRoomId)
+                || string.IsNullOrWhiteSpace(request?.ClientId)
+                || string.IsNullOrWhiteSpace(request?.ClientToken))
+            {
+                return Unauthorized(new { message = "Room credentials or workspace sign-in required to execute code." });
+            }
+
+            try
+            {
+                var (_, client) = await _roomSync.AuthenticateRoomMemberAsync(
+                    normalizedRoomId,
+                    request.ClientId.Trim(),
+                    request.ClientToken.Trim(),
+                    cancellationToken);
+
+                if (string.Equals(client.Role, RoomRole.Observer.ToProtocolString(), StringComparison.Ordinal))
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "Observers cannot execute code." });
+                }
+            }
+            catch (RoomSyncException ex)
+            {
+                return StatusCode(ex.StatusCode, new { message = ex.Message });
+            }
+        }
 
         var language = (request?.Language ?? string.Empty).Trim().ToLowerInvariant();
         var source = request?.Source;
@@ -62,7 +98,7 @@ public sealed class ExecuteController : ControllerBase
             var reply = await _executionClient.RunAsync(
                 new RunCodeRequest
                 {
-                    RoomId = RoomPolicies.Normalize(request?.RoomId, SessionLimits.RoomIdMaxLength),
+                    RoomId = normalizedRoomId,
                     Revision = RoomPolicies.Normalize(request?.Revision, 160),
                     Language = language,
                     Source = source,

@@ -3,11 +3,13 @@ using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using SyncDev.Contracts.Execution.V1;
 using SyncDev.Contracts.Intelligence.V1;
+using SyncDev.Domain.Primitives;
 using SyncDev.Gateway.Consumers;
 using SyncDev.Gateway.Controllers;
 using SyncDev.Gateway.Data;
@@ -47,13 +49,15 @@ var executionAddress = builder.Configuration["Services:ExecutionUrl"] ?? "http:/
 builder.Services.AddGrpcClient<ExecutionGrpc.ExecutionGrpcClient>(options =>
 {
     options.Address = new Uri(executionAddress);
-});
+}).AddHttpMessageHandler(sp =>
+    new ServiceJwtDelegatingHandler(sp.GetRequiredService<ServiceTokenService>(), "syncdev-execution"));
 
 var intelligenceAddress = builder.Configuration["Services:IntelligenceUrl"] ?? "http://syncdev-intelligence";
 builder.Services.AddGrpcClient<IntelligenceGrpc.IntelligenceGrpcClient>(options =>
 {
     options.Address = new Uri(intelligenceAddress);
-});
+}).AddHttpMessageHandler(sp =>
+    new ServiceJwtDelegatingHandler(sp.GetRequiredService<ServiceTokenService>(), "syncdev-intelligence"));
 
 var knownProxies = builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? [];
 var knownNetworks = builder.Configuration.GetSection("ReverseProxy:KnownNetworks").Get<string[]>() ?? [];
@@ -141,12 +145,18 @@ var authBuilder = builder.Services.AddAuthentication(options =>
         : CookieAuthenticationDefaults.AuthenticationScheme;
 });
 
+builder.Services.AddDataProtection()
+    .SetApplicationName("SyncDev.Gateway")
+    .PersistKeysToDbContext<CoreDbContext>();
+
 authBuilder.AddCookie(options =>
 {
     options.Cookie.Name = "SyncDev.Auth";
     options.Cookie.HttpOnly = true;
     options.Cookie.SameSite = SameSiteMode.Lax;
-    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+        ? CookieSecurePolicy.SameAsRequest
+        : CookieSecurePolicy.Always;
     options.SlidingExpiration = true;
     options.ExpireTimeSpan = TimeSpan.FromDays(7);
     options.Events = new CookieAuthenticationEvents
@@ -187,15 +197,40 @@ if (!string.IsNullOrWhiteSpace(oidcAuthority) && !string.IsNullOrWhiteSpace(oidc
         {
             OnTokenValidated = async ctx =>
             {
-                var svc = ctx.HttpContext.RequestServices.GetRequiredService<WorkspaceContextService>();
-                var email = ctx.Principal?.FindFirstValue(ClaimTypes.Email)
+                var subject = ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier)
+                    ?? ctx.Principal?.FindFirstValue("sub");
+                if (string.IsNullOrWhiteSpace(subject))
+                {
+                    ctx.Fail("OIDC provider did not return a subject identifier.");
+                    return;
+                }
+
+                var email = ctx.Principal?.FindFirstValue(ClaimTypes.Email);
+                var emailVerifiedRaw = ctx.Principal?.FindFirstValue("email_verified");
+                var emailVerified = string.Equals(emailVerifiedRaw, "true", StringComparison.OrdinalIgnoreCase);
+                var name = ctx.Principal?.FindFirstValue(ClaimTypes.Name)
                     ?? ctx.Principal?.FindFirstValue("preferred_username")
-                    ?? $"oidc-{Guid.NewGuid():N}@users.syncdev.local";
-                var name = ctx.Principal?.FindFirstValue(ClaimTypes.Name) ?? email.Split('@')[0];
-                var subject = ctx.Principal?.FindFirstValue(ClaimTypes.NameIdentifier) ?? email;
-                var user = await svc.UpsertUserAndWorkspaceAsync(email, name, "oidc", subject, ctx.HttpContext.RequestAborted);
+                    ?? email?.Split('@')[0]
+                    ?? "User";
+
+                var svc = ctx.HttpContext.RequestServices.GetRequiredService<WorkspaceContextService>();
+                var user = await svc.UpsertUserAndWorkspaceAsync(
+                    email,
+                    emailVerified,
+                    name,
+                    "oidc",
+                    subject,
+                    ctx.HttpContext.RequestAborted);
                 var identity = (ClaimsIdentity)ctx.Principal!.Identity!;
                 identity.AddClaim(new Claim(WorkspaceContextService.SyncDevUserIdClaim, user.UserId.ToString()));
+                await svc.RecordAuditAsync(
+                    "auth.oidc_login",
+                    user.UserId.ToString(),
+                    roomId: null,
+                    workspaceId: null,
+                    ctx.HttpContext.TraceIdentifier,
+                    "OIDC login validated",
+                    ctx.HttpContext.RequestAborted);
             },
         };
     });
@@ -204,7 +239,10 @@ if (!string.IsNullOrWhiteSpace(oidcAuthority) && !string.IsNullOrWhiteSpace(oidc
 builder.Services.AddAuthorization();
 builder.Services.AddControllersWithViews();
 builder.Services.AddProblemDetails();
-builder.Services.AddSignalR();
+builder.Services.AddSignalR(options =>
+{
+    options.MaximumReceiveMessageSize = SessionLimits.CodeMaxLength + (64 * 1024);
+});
 builder.Services.AddOpenApi();
 builder.Services.AddReverseProxy();
 
@@ -248,6 +286,29 @@ app.UseExceptionHandler();
 app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
+
+// Enforce Origin matching for cookie-authenticated unsafe API requests beyond SameSite=Lax.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
+        && context.Request.Cookies.ContainsKey("SyncDev.Auth")
+        && (HttpMethods.IsPost(context.Request.Method)
+            || HttpMethods.IsPut(context.Request.Method)
+            || HttpMethods.IsPatch(context.Request.Method)
+            || HttpMethods.IsDelete(context.Request.Method)))
+    {
+        if (context.Request.Headers.TryGetValue("Origin", out var originValues)
+            && Uri.TryCreate(originValues.ToString(), UriKind.Absolute, out var originUri)
+            && !string.Equals(originUri.Authority, context.Request.Host.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            await context.Response.WriteAsJsonAsync(new { message = "Cross-origin cookie request rejected." });
+            return;
+        }
+    }
+
+    await next();
+});
 
 if (app.Environment.IsDevelopment())
 {
