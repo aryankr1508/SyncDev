@@ -98,18 +98,62 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         });
         await _db.SaveChangesAsync(ct);
 
+        var parsedDocs = ParseDocsContext(request.DocsContext);
+        if (request.DocsRequested && parsedDocs.Count == 0)
+        {
+            const string notFoundMessage = "Not found in knowledge base — no matching authorized documentation was found for that query.";
+            _db.CopilotMessages.Add(new CopilotMessageEntity
+            {
+                MessageId = $"msg-{Guid.NewGuid():N}",
+                ThreadId = threadId,
+                RoomId = request.RoomId,
+                SenderRole = "assistant",
+                AuthorName = "SyncDev Copilot",
+                CopilotMode = request.CopilotMode,
+                Content = notFoundMessage,
+                ProposalJson = string.Empty,
+                ModelUsed = "knowledge/grounded-check",
+                PromptVersion = "rag-not-found.v1",
+                CreatedAt = _timeProvider.GetUtcNow(),
+            });
+            await _db.SaveChangesAsync(ct);
+
+            await responseStream.WriteAsync(new CopilotChatChunk
+            {
+                ChunkId = $"chk-{Guid.NewGuid():N}",
+                Kind = "token",
+                Content = notFoundMessage,
+                IsFinal = false,
+            }, ct);
+
+            await responseStream.WriteAsync(new CopilotChatChunk
+            {
+                ChunkId = $"chk-{Guid.NewGuid():N}",
+                Kind = "done",
+                Content = "knowledge/grounded-check",
+                IsFinal = true,
+            }, ct);
+            return;
+        }
+
         var promptName = (role != RoomRole.Host && aiPolicy == AiPolicy.HintsOnly)
             ? "copilot-hints-only.v1"
             : copilotMode == CopilotMode.Edit
                 ? "copilot-edit.v1"
                 : "copilot-ask.v1";
         var promptDef = PromptCatalog.Load(promptName);
+        var docsBlock = parsedDocs.Count > 0
+            ? string.Join("\n\n", parsedDocs.Select((d, idx) =>
+                $"[{idx + 1}] Title: {d.Title} | Section: {(string.IsNullOrEmpty(d.HeadingPath) ? "General" : d.HeadingPath)} | Source: {d.SourceType}\n{d.Content}"))
+            : null;
+
         var userPrompt = PromptCatalog.BuildUserPrompt(
             request.Prompt,
             request.Language,
             request.Code,
             request.Selection,
-            request.LatestOutput);
+            request.LatestOutput,
+            docsBlock);
 
         ModelCompletionResult completion;
         try
@@ -137,6 +181,38 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
 
         var proposalJson = string.Empty;
         var displayContent = completion.Content;
+
+        if (parsedDocs.Count > 0)
+        {
+            var citationSummary = parsedDocs
+                .Select(d => new
+                {
+                    d.ChunkId,
+                    d.DocumentId,
+                    d.Title,
+                    d.HeadingPath,
+                    d.SourceType,
+                    d.RrfScore,
+                })
+                .ToList();
+
+            await responseStream.WriteAsync(new CopilotChatChunk
+            {
+                ChunkId = $"chk-{Guid.NewGuid():N}",
+                Kind = "citation",
+                Content = $"Cited {citationSummary.Count} knowledge source(s)",
+                ProposalJson = JsonSerializer.Serialize(citationSummary, JsonOptions),
+                IsFinal = false,
+            }, ct);
+
+            if (copilotMode != CopilotMode.Edit)
+            {
+                var sourceLabels = parsedDocs
+                    .Select(d => string.IsNullOrEmpty(d.HeadingPath) ? d.Title : $"{d.Title} ({d.HeadingPath})")
+                    .Distinct(StringComparer.Ordinal);
+                displayContent = $"{displayContent.TrimEnd()}\n\nSources: {string.Join(" · ", sourceLabels)}";
+            }
+        }
 
         if (copilotMode == CopilotMode.Edit)
         {
@@ -709,5 +785,56 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         {
             return null;
         }
+    }
+
+    private sealed record ParsedDocChunk(
+        string ChunkId,
+        string DocumentId,
+        string Title,
+        string HeadingPath,
+        string SourceType,
+        double RrfScore,
+        string Content);
+
+    private static List<ParsedDocChunk> ParseDocsContext(string? rawDocsJson)
+    {
+        var list = new List<ParsedDocChunk>();
+        if (string.IsNullOrWhiteSpace(rawDocsJson))
+        {
+            return list;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawDocsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+            {
+                return list;
+            }
+
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                var content = item.TryGetProperty("content", out var c) ? c.GetString() ?? string.Empty : string.Empty;
+                if (string.IsNullOrWhiteSpace(content))
+                {
+                    continue;
+                }
+
+                list.Add(new ParsedDocChunk(
+                    item.TryGetProperty("chunkId", out var cid) ? cid.GetString() ?? string.Empty : string.Empty,
+                    item.TryGetProperty("documentId", out var did) ? did.GetString() ?? string.Empty : string.Empty,
+                    item.TryGetProperty("title", out var t) ? t.GetString() ?? "Knowledge Doc" : "Knowledge Doc",
+                    item.TryGetProperty("headingPath", out var hp) ? hp.GetString() ?? string.Empty : string.Empty,
+                    item.TryGetProperty("sourceType", out var st) ? st.GetString() ?? "docs" : "docs",
+                    item.TryGetProperty("rrfScore", out var sc) && sc.TryGetDouble(out var score) ? score : 0.0,
+                    content));
+            }
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+
+        return list;
     }
 }

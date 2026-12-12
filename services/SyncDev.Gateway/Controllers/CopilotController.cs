@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
 using SyncDev.Contracts.Intelligence.V1;
+using SyncDev.Contracts.Knowledge.V1;
 using SyncDev.Domain.Primitives;
 using SyncDev.Gateway.Hubs;
 using SyncDev.Gateway.Services;
@@ -21,6 +22,7 @@ public sealed partial class CopilotController : ControllerBase
     private readonly RoomSyncService _roomSync;
     private readonly WorkspaceContextService _workspaceContext;
     private readonly IntelligenceGrpc.IntelligenceGrpcClient _intelligence;
+    private readonly KnowledgeGrpc.KnowledgeGrpcClient _knowledge;
     private readonly IHubContext<RoomHub> _hubContext;
     private readonly RoomConnectionTracker _tracker;
     private readonly ILogger<CopilotController> _logger;
@@ -29,6 +31,7 @@ public sealed partial class CopilotController : ControllerBase
         RoomSyncService roomSync,
         WorkspaceContextService workspaceContext,
         IntelligenceGrpc.IntelligenceGrpcClient intelligence,
+        KnowledgeGrpc.KnowledgeGrpcClient knowledge,
         IHubContext<RoomHub> hubContext,
         RoomConnectionTracker tracker,
         ILogger<CopilotController> logger)
@@ -36,6 +39,7 @@ public sealed partial class CopilotController : ControllerBase
         _roomSync = roomSync;
         _workspaceContext = workspaceContext;
         _intelligence = intelligence;
+        _knowledge = knowledge;
         _hubContext = hubContext;
         _tracker = tracker;
         _logger = logger;
@@ -50,7 +54,8 @@ public sealed partial class CopilotController : ControllerBase
         string? Language,
         string? Selection,
         string? LatestOutput,
-        string? BaseRevision);
+        string? BaseRevision,
+        bool UseDocs = false);
 
     public sealed record CopilotAssistPostRequest(
         string ClientId,
@@ -155,6 +160,53 @@ public sealed partial class CopilotController : ControllerBase
                 });
             }
 
+            var docsRequested = request.UseDocs || request.Prompt.Contains("@docs", StringComparison.OrdinalIgnoreCase);
+            var docsContextJson = string.Empty;
+            if (docsRequested)
+            {
+                var docsQuery = request.Prompt
+                    .Replace("@docs", string.Empty, StringComparison.OrdinalIgnoreCase)
+                    .Trim();
+                if (string.IsNullOrWhiteSpace(docsQuery))
+                {
+                    docsQuery = request.Selection ?? request.Language ?? room.Language;
+                }
+
+                try
+                {
+                    var searchReply = await _knowledge.SearchAsync(
+                        new KnowledgeSearchRequest
+                        {
+                            WorkspaceId = room.WorkspaceId?.ToString() ?? string.Empty,
+                            RoomId = roomId,
+                            CallerRole = client.Role,
+                            Query = docsQuery,
+                            TopK = 5,
+                        },
+                        deadline: DateTime.UtcNow.AddSeconds(5),
+                        cancellationToken: cancellationToken);
+
+                    if (searchReply.Hits.Count > 0)
+                    {
+                        var compactHits = searchReply.Hits.Select(h => new
+                        {
+                            chunkId = h.ChunkId,
+                            documentId = h.DocumentId,
+                            title = h.Title,
+                            headingPath = h.HeadingPath,
+                            sourceType = h.SourceType,
+                            rrfScore = h.RrfScore,
+                            content = h.Content,
+                        });
+                        docsContextJson = JsonSerializer.Serialize(compactHits, JsonOptions);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+                {
+                    LogIntelligenceFailure(_logger, ex, "KnowledgeSearch", roomId);
+                }
+            }
+
             using var streamCall = _intelligence.Chat(
                 new CopilotChatRequest
                 {
@@ -173,11 +225,14 @@ public sealed partial class CopilotController : ControllerBase
                     BaseRevision = request.BaseRevision ?? room.Revision,
                     Selection = request.Selection ?? string.Empty,
                     LatestOutput = request.LatestOutput ?? string.Empty,
+                    DocsRequested = docsRequested,
+                    DocsContext = docsContextJson,
                 },
                 cancellationToken: cancellationToken);
 
             var content = new StringBuilder();
             var proposalJson = string.Empty;
+            var citationsJson = string.Empty;
             var modelUsed = string.Empty;
 
             await foreach (var chunk in streamCall.ResponseStream.ReadAllAsync(cancellationToken))
@@ -189,6 +244,10 @@ public sealed partial class CopilotController : ControllerBase
                 else if (chunk.Kind == "proposal" && !string.IsNullOrWhiteSpace(chunk.ProposalJson))
                 {
                     proposalJson = chunk.ProposalJson;
+                }
+                else if (chunk.Kind == "citation" && !string.IsNullOrWhiteSpace(chunk.ProposalJson))
+                {
+                    citationsJson = chunk.ProposalJson;
                 }
                 else if (chunk.Kind == "done")
                 {
@@ -209,6 +268,7 @@ public sealed partial class CopilotController : ControllerBase
                 copilotMode = modeStr,
                 content = content.ToString(),
                 proposal = TryParseJsonElement(proposalJson),
+                citations = TryParseJsonElement(citationsJson),
                 modelUsed,
             };
 

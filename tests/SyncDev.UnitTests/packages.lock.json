@@ -730,6 +730,14 @@
           "OpenTelemetry.Api": "1.21.0"
         }
       },
+      "Pgvector": {
+        "type": "Transitive",
+        "resolved": "0.3.2",
+        "contentHash": "n7M5LuNejHUmtWky3zCbNO+tP1Gnjiuv9Qtu4LyvB1602dD8RiBxxCQp9jEjM0ZFDxAZF1oOWkNIkXw46KT00Q==",
+        "dependencies": {
+          "Npgsql": "8.0.5"
+        }
+      },
       "Polly.Core": {
         "type": "Transitive",
         "resolved": "8.4.2",
@@ -921,6 +929,22 @@
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "OllamaSharp": "[5.5.2, )",
           "OpenAI": "[2.15.0, )",
+          "SyncDev.Contracts": "[1.0.0, )",
+          "SyncDev.Domain.Primitives": "[1.0.0, )",
+          "SyncDev.Messaging": "[1.0.0, )",
+          "SyncDev.ServiceDefaults": "[1.0.0, )"
+        }
+      },
+      "syncdev.knowledge": {
+        "type": "Project",
+        "dependencies": {
+          "Aspire.Npgsql.EntityFrameworkCore.PostgreSQL": "[17.0.1, )",
+          "EFCore.NamingConventions": "[10.0.1, )",
+          "Grpc.AspNetCore": "[2.85.0, )",
+          "Microsoft.Extensions.AI.Abstractions": "[10.11.1, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "OllamaSharp": "[5.5.2, )",
+          "Pgvector.EntityFrameworkCore": "[0.3.0, )",
           "SyncDev.Contracts": "[1.0.0, )",
           "SyncDev.Domain.Primitives": "[1.0.0, )",
           "SyncDev.Messaging": "[1.0.0, )",
@@ -1271,6 +1295,16 @@
         "contentHash": "CpkfBbVIHR6Jn8QrGwt7RtOEDyKOHL2rs9HL+5ckzvlsvQiJ5lHD/qvB7NqJuFZIvXnACSYB7AD0ycXITPQFPg==",
         "dependencies": {
           "OpenTelemetry.Api": "[1.21.0, 2.0.0)"
+        }
+      },
+      "Pgvector.EntityFrameworkCore": {
+        "type": "CentralTransitive",
+        "requested": "[0.3.0, )",
+        "resolved": "0.3.0",
+        "contentHash": "HVMcglKLOg979w67k8DOvKO+xJvfBHv/GcAgv/fI8alK8zp9oIYJUYP9BSV6n6+3GwkfynAJ77euwow4/c7HoA==",
+        "dependencies": {
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "9.0.1",
+          "Pgvector": "0.3.2"
         }
       },
       "Yarp.ReverseProxy": {

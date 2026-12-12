@@ -6,6 +6,9 @@ option csharp_namespace = "SyncDev.Contracts.Knowledge.V1";
 
 service KnowledgeGrpc {
   rpc Search (KnowledgeSearchRequest) returns (KnowledgeSearchResponse);
+  rpc IngestDocument (IngestDocumentRequest) returns (IngestDocumentResponse);
+  rpc ListDocuments (ListDocumentsRequest) returns (ListDocumentsResponse);
+  rpc DeleteDocument (DeleteDocumentRequest) returns (KnowledgeOperationAck);
 }
 
 message KnowledgeSearchRequest {
@@ -24,8 +27,55 @@ message KnowledgeChunkHit {
   string content = 4;
   double rrf_score = 5;
   string source_type = 6;
+  string heading_path = 7;
 }
 
 message KnowledgeSearchResponse {
   repeated KnowledgeChunkHit hits = 1;
+}
+
+message IngestDocumentRequest {
+  string workspace_id = 1;
+  string scope = 2; // workspace | room | global
+  string visibility = 3; // all | host-only
+  string source_type = 4; // problem | upload | incident | docs
+  string title = 5;
+  string room_id = 6;
+  string content = 7;
+  string file_name = 8;
+  string created_by_user_id = 9;
+}
+
+message IngestDocumentResponse {
+  string document_id = 1;
+  int32 chunk_count = 2;
+  string embedding_model = 3;
+}
+
+message ListDocumentsRequest {
+  string workspace_id = 1;
+}
+
+message KnowledgeDocumentSummary {
+  string document_id = 1;
+  string title = 2;
+  string scope = 3;
+  string visibility = 4;
+  string source_type = 5;
+  int32 chunk_count = 6;
+  string updated_at_utc = 7;
+}
+
+message ListDocumentsResponse {
+  repeated KnowledgeDocumentSummary documents = 1;
+}
+
+message DeleteDocumentRequest {
+  string workspace_id = 1;
+  string document_id = 2;
+}
+
+message KnowledgeOperationAck {
+  bool ok = 1;
+  string message = 2;
 }

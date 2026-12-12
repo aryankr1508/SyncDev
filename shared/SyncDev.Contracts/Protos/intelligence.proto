@@ -37,6 +37,8 @@ message CopilotChatRequest {
   string thread_visibility = 15; // private | shared
   string author_name = 16;
   string user_id = 17;
+  string docs_context = 18;
+  bool docs_requested = 19;
 }
 
 message CopilotChatChunk {

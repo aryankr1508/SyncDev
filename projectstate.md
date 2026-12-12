@@ -6,7 +6,7 @@
 
 ## 1. Status
 
-- **Current Phase:** Phase 5 + Security & Trust Hardening Pass (**COMPLETE**)
+- **Current Phase:** Phase 6 — Knowledge Service (RAG) (**COMPLETE**)
 - **Active Branch:** `Aryan/dotnet10-platform`
 - **Production Stack:** Unified .NET 10 platform (`SyncDev.Gateway` serving Vite React SPA, OIDC/Cookie accounts, Multi-tenant Workspaces + Problem Library, SignalR `/hubs/room`, REST + Razor Shareable Reports, Copilot & Model Hub APIs; `SyncDev.Intelligence` gRPC + Model Hub + `Microsoft.Extensions.AI` router; `SyncDev.Execution` gRPC + Piston; `SyncDev.Integrations` / `Knowledge`).
 - **Canonical Plan:** [plan.md](plan.md) (SyncDev v3 — .NET 10 Microservices + Kafka/Redpanda + gRPC + SignalR + AI/RAG/MCP; §11 SaaS/Embedded/Self-Hosted architecture)
@@ -16,22 +16,22 @@
 ## 2. Architecture Snapshot
 
 - **Runtime & Build:** `.NET SDK 10.0.405`, `SyncDev.slnx`, CPM (`Directory.Packages.props`), lockfiles (`--locked-mode`), strict analyzers (`TreatWarningsAsErrors=true`), Node.js 20 + Vite `6.4.6` + Vitest `3.2.7`.
-- **AI Intelligence & Copilot Stack (Phase 5):**
-  - **`SyncDev.Intelligence` (`ai` schema):** `IntelligenceDbContext` (`provider_connections`, `model_routes`, `budgets`, `usage_ledger`, `copilot_threads`, `copilot_messages`, `ai_proposals`, `ai_runs`, `ai_run_steps`, `inbox_messages`) with `InitialIntelligenceSchema` migration and `IntelligencePostgresInboxStore`.
-  - **Key Encryption & SSRF Guard:** `ApiKeyProtector` wraps ASP.NET Core `IDataProtectionProvider` for at-rest key encryption + write-only `MaskKey` (`sk-…abcd`). `SsrfUrlGuard` enforces HTTPS, DNS IP resolution, and RFC1918/loopback/link-local/CGNAT rejection (permitting HTTP only for allowlisted self-hosted Ollama hosts).
-  - **Model Hub & Router:** `DefaultProviderAdapter` (`Microsoft.Extensions.AI` via `OllamaSharp 5.5.2`, `OpenAI 2.15.0` / compatible endpoints for Groq/Gemini/Azure OpenAI, and Anthropic Messages API) orchestrated by `ModelRouterService` (ordered fallback chain, `LocalModelsOnly` hard gate, monthly/room token budget caps, `UsageLedger`, GenAI `ActivitySource("SyncDev.Intelligence")` spans).
-  - **Copilot & Snippet Anchoring:** Versioned prompt templates (`Prompts/*.md`), untrusted delimiter wrapping (`<syncdev_untrusted_code>` / `<syncdev_untrusted_output>`), `RoomPolicies.CanUseCopilotMode` enforcement (`hints-only` blocks Edit/Agent for non-hosts), and `SnippetAnchor.TryApplyHunks` (`SyncDev.Domain.Primitives`) anchoring `originalSnippet` cleanly across shifted lines with conflict (`409` stale) detection and pre-patch `ai-patch` undo snapshots.
-  - **Frontend AI UX (`src/`):** `CopilotDrawer.js` (`[Ask | Edit]`, `[Private | Shared]` over SignalR `copilot-update`, slash chips, Model Hub settings, diff hunk `[Accept]` + undo), `Ctrl+K` inline edit bar, 300ms Ghost FIM suggestion (`Tab` accept / `Esc` dismiss), and `OutputPanel` `Fix with AI` chip.
+- **Knowledge & RAG Stack (Phase 6):**
+  - **`SyncDev.Knowledge` (`knowledge` schema):** `KnowledgeDbContext` (`documents`, `chunks` with `vector(768)` + `HNSW` cosine index & `tsvector` GIN full-text index, `inbox_messages`) via `InitialKnowledgeSchema` migration, `KnowledgePostgresInboxStore`, and `RoomEventIngestionConsumer` (indexing `checkpoint`/`ai-patch` notes in `debugging` mode only). Protected by `UseServiceJwtProtection("syncdev-knowledge")`.
+  - **Chunking, Embeddings & Hybrid RRF:** `DocumentChunker` (heading-aware markdown + symbol-aware code + binary/extension/512KB checks), `OllamaKnowledgeEmbeddingService` (`nomic-embed-text` 768-d with deterministic trigram fallback), and `HybridSearchService` enforcing SQL-level `workspace_id`/`scope`/`visibility`/`room_id` filtering **before** pgvector + FTS Reciprocal Rank Fusion (`MinCosineSimilarity >= 0.25` cutoff).
+  - **Gateway & Copilot `@docs` Grounding:** `KnowledgeController` (`/api/workspaces/{workspaceId}/knowledge`, multipart `.md`/code upload in-memory never touching disk/wwwroot, `index-problems` explicitly excluding `ProblemTests`/hidden tests, delete), `CopilotController` `@docs` search + citation forwarding, and `IntelligenceGrpcService` returning explicit `"Not found in knowledge base"` when `@docs` yields zero matching hits.
+  - **Frontend UI (`src/`):** `WorkspaceHubBar.js` Knowledge Base tab (upload/add docs, index workspace problems, live hybrid search preview, delete) and `CopilotDrawer.js` `@docs` chip/toggle + grounded `Knowledge citations` badges.
 
 ---
 
 ## 3. File Map
 
-- **Shared Primitives & Contracts:** `shared/SyncDev.Domain.Primitives/` (`SessionLimits`, `RoomEnums`, `RoomPolicies`, `SecretHasher`, `WorkspacePlans`, `SnippetAnchor`), `shared/SyncDev.Contracts/Protos/intelligence.proto`
+- **Shared Primitives & Contracts:** `shared/SyncDev.Domain.Primitives/` (`SessionLimits`, `RoomEnums`, `RoomPolicies`, `SecretHasher`, `WorkspacePlans`, `SnippetAnchor`), `shared/SyncDev.Contracts/Protos/` (`execution.proto`, `intelligence.proto`, `knowledge.proto`)
 - **Intelligence Service (`services/SyncDev.Intelligence/`):** `Program.cs`, `Data/IntelligenceDbContext.cs` (`InitialIntelligenceSchema`, `IntelligencePostgresInboxStore`, `Data/Entities/*`), `Security/` (`ApiKeyProtector`, `SsrfUrlGuard`), `Services/` (`PromptCatalog`, `ModelProviderAdapter`, `ModelRouterService`, `IntelligenceGrpcService`), `Prompts/*.md`
-- **Gateway Extensions (`services/SyncDev.Gateway/`):** `Program.cs`, `appsettings.json`, `Services/RoomSyncService.cs` (`ApplyAiPatchAsync`, `AuthenticateRoomMemberAsync`), `Controllers/` (`CopilotController`, `ModelHubController` + Phase 1–4 controllers)
-- **Frontend UI (`src/`):** `src/components/CopilotDrawer.js` (+ `.test.js`), `src/components/WorkspaceHeader.js`, `src/components/OutputPanel.js`, `src/Pages/EditorPage.js`, `src/utils/productApi.js`, `src/utils/signalrRoomTransport.js`
-- **Tests:** `src/**/*.test.js` (18 Vitest files, 66 tests); `tests/SyncDev.UnitTests/` (51 tests incl. `IntelligenceAndCopilotTests`, `SecurityHardeningRegressionTests`); `tests/SyncDev.IntegrationTests/` (5 Testcontainers Postgres + Redpanda tests incl. `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`).
+- **Knowledge Service (`services/SyncDev.Knowledge/`):** `Program.cs`, `Data/` (`KnowledgeDbContext`, `InitialKnowledgeSchema` + HNSW/GIN indexes, `KnowledgeDbContextFactory`, `KnowledgePostgresInboxStore`, `Entities/KnowledgeEntities.cs`), `Consumers/RoomEventIngestionConsumer.cs`, `Services/` (`DocumentChunker`, `EmbeddingService`, `HybridSearchService`, `KnowledgeGrpcService`)
+- **Gateway (`services/SyncDev.Gateway/`):** `Program.cs`, `appsettings.json`, `Services/RoomSyncService.cs`, `Controllers/` (`CopilotController`, `ModelHubController`, `KnowledgeController` + Phase 1–4 controllers)
+- **Frontend UI (`src/`):** `src/components/CopilotDrawer.js` (+ `.test.js`), `src/components/WorkspaceHubBar.js`, `src/components/WorkspaceHeader.js`, `src/components/OutputPanel.js`, `src/Pages/EditorPage.js`, `src/utils/productApi.js`, `src/utils/signalrRoomTransport.js`
+- **Tests:** `src/**/*.test.js` (18 Vitest files, 67 tests); `tests/SyncDev.UnitTests/` (56 tests incl. `KnowledgeRagTests`, `SecurityHardeningRegressionTests`, `IntelligenceAndCopilotTests`); `tests/SyncDev.IntegrationTests/` (6 Testcontainers Postgres + Redpanda tests incl. `KnowledgePostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`, `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`).
 
 ---
 
@@ -46,17 +46,19 @@
 | **ADR-026** | Internal service-to-service HS256 JWTs (`ServiceJwtAuth` + `UseServiceJwtProtection`) with isolated `piston_sandbox` Docker network | Unauthenticated internal HTTP/gRPC endpoints on shared Docker bridge | Prevents container/lateral callers (including Piston) from calling Execution/Intelligence RPCs directly | `ServiceJwtAuth.cs`, `Execution/Program.cs`, `Intelligence/Program.cs`, `deploy/compose.yaml` |
 | **ADR-027** | DB-backed ASP.NET Data Protection keys (`core.data_protection_keys`, `ai.data_protection_keys`), `AuditLogEntity`, fail-closed EF tenant query filters, and `FOR UPDATE SKIP LOCKED` outbox batching inside EF execution strategy | Ephemeral in-memory key rings, fail-open `WorkspaceId == null` filters, unlocked outbox scans | Survives redeploys without invalidating encrypted cookies/BYO keys, guarantees tenant isolation, and allows multi-replica outbox safety | `CoreDbContext.cs`, `IntelligenceDbContext.cs`, `OutboxRelayHostedService.cs` |
 | **ADR-028** | Server-verified-only evaluations (public `"test-run"` rejected `403`, 30s evaluation deadline, hidden rows redacted), server-stored `GetProposal` hunks, OIDC `(provider, subject)` + `email_verified` linking, config-only `AllowlistedLocalHosts`, and SSRF `ConnectCallback` | Client-supplied `test-run` counts, client-supplied apply hunks, email-only OIDC matching, auto-redirect DNS-rebindable `HttpClient` | Preserves tamper-evident report integrity, prevents account/proposal spoofing, and blocks DNS-rebinding & 302 metadata SSRF | `RoomSyncService.cs`, `ReplayController.cs`, `CopilotController.cs`, `WorkspaceContextService.cs`, `SsrfUrlGuard.cs` |
+| **ADR-029** | `SyncDev.Knowledge` stores chunked docs + `vector(768)` HNSW cosine & `tsvector` GIN indexes in isolated `knowledge` schema, enforcing SQL-level `workspace_id`/`scope`/`visibility`/`room_id` filtering + cosine `>= 0.25` cutoff before RRF ranking | Client-filtered vector results, on-disk `wwwroot` file uploads, or ungrounded Copilot `@docs` guesses | Guarantees zero cross-tenant or host-only leaks during search ranking, keeps uploaded text in DB only, and prevents fabricated `@docs` answers | `HybridSearchService.cs`, `KnowledgeController.cs`, `InitialKnowledgeSchema.cs` |
 
 ---
 
 ## 5. Active Contracts & Limits
 
-- **Gateway AI & Model Hub REST:**
-  - `GET /api/rooms/{roomId}/copilot/messages`, `POST /api/rooms/{roomId}/copilot/chat`, `POST /api/rooms/{roomId}/copilot/assist`, `POST /api/rooms/{roomId}/copilot/apply`
+- **Gateway AI, Knowledge & Model Hub REST:**
+  - `GET /api/rooms/{roomId}/copilot/messages`, `POST /api/rooms/{roomId}/copilot/chat` (supports `useDocs` / `@docs`), `POST /api/rooms/{roomId}/copilot/assist`, `POST /api/rooms/{roomId}/copilot/apply`
   - `GET /api/workspaces/{workspaceId}/ai`, `POST/DELETE /api/workspaces/{workspaceId}/ai/providers`, `POST /api/workspaces/{workspaceId}/ai/providers/test`, `PUT /api/workspaces/{workspaceId}/ai/routes`, `PUT /api/workspaces/{workspaceId}/ai/budget`
-- **SignalR:** `copilot-update` (shared room thread events), `code-change` (`origin: "+ai-apply"`), `session-state`
-- **Intelligence gRPC (`IntelligenceGrpc`):** `Chat` (streaming), `Assist`, `ListModelHub`, `SaveProvider`, `DeleteProvider`, `TestProvider`, `SaveModelRoute`, `SaveBudget`, `ListThreadMessages`, `UpdateProposalStatus`
-- **Database Schemas:** `core`, `execution`, `integrations`, `ai`
+  - `GET /api/workspaces/{workspaceId}/knowledge`, `POST /api/workspaces/{workspaceId}/knowledge`, `POST /api/workspaces/{workspaceId}/knowledge/upload`, `POST /api/workspaces/{workspaceId}/knowledge/search`, `POST /api/workspaces/{workspaceId}/knowledge/index-problems`, `DELETE /api/workspaces/{workspaceId}/knowledge/{documentId}`
+- **SignalR:** `copilot-update` (shared room thread events incl. citations), `code-change` (`origin: "+ai-apply"`), `session-state`
+- **gRPC Contracts:** `IntelligenceGrpc`, `ExecutionGrpc`, `KnowledgeGrpc` (`Search`, `IngestDocument`, `ListDocuments`, `DeleteDocument`)
+- **Database Schemas:** `core`, `execution`, `integrations`, `ai`, `knowledge`
 
 ---
 
@@ -72,16 +74,15 @@
 
 ## 7. Verification & Caveats
 
-- **`npm run verify` (`vitest run && vite build`):** **PASS** (`18 test files, 66 passed`; 500 modules built into `services/SyncDev.Gateway/wwwroot`).
+- **`npm run verify` (`vitest run && vite build`):** **PASS** (`18 test files, 67 passed`; 500 modules built into `services/SyncDev.Gateway/wwwroot`).
 - **`dotnet build SyncDev.slnx --no-restore -c Release --disable-build-servers`:** **PASS** (12 projects, 0 Warnings, 0 Errors).
-- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"`:** **PASS** (`51 passed, 0 failed, 0 skipped` incl. `SecurityHardeningRegressionTests`).
-- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category=Integration"`:** **PASS** (`5 passed, 0 failed` incl. `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`).
+- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"`:** **PASS** (`56 passed, 0 failed, 0 skipped` incl. `KnowledgeRagTests`, `SecurityHardeningRegressionTests`).
+- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category=Integration"`:** **PASS** (`6 passed, 0 failed, 0 skipped` incl. `KnowledgePostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`, `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`).
 - **`docker compose -f deploy/compose.yaml config --quiet`:** **PASS**.
 
 ---
 
 ## 8. Next Step
 
-Begin **Phase 6 — Knowledge Service (RAG)**:
-- Implement `SyncDev.Knowledge` (`knowledge` schema + EF Core `KnowledgeDbContext` with `Pgvector.EntityFrameworkCore`, `vector(768)` HNSW cosine index + PostgreSQL `tsvector` GIN full-text index).
-- Heading-aware markdown & symbol-aware code chunker, ingestion pipeline (via Kafka `room.events` / API uploads with file validation outside web root — never indexing hidden tests!), hybrid Reciprocal Rank Fusion (RRF) search with **SQL-level `workspace_id` / `visibility` / `scope` security filters BEFORE ranking**, `KnowledgeGrpc` RPCs, `@docs` citation integration in Copilot Ask mode, and Knowledge Base UI.
+Begin **Phase 7 — Agent Orchestration & Workflows** (`Microsoft.Agents.AI` / `ai_runs` + `ai_run_steps` durable workflow engine):
+- Implement interviewer copilot, evidence panel fan-out + rubric scorecard drafter, debugging fix-and-verify loop, training tutor handoff, and session-close replay chapters/incident writer.

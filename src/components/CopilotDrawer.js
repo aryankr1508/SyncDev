@@ -16,7 +16,7 @@ import {
 const inputClass =
     'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-sync dark:border-[#29344e] dark:bg-[#0a1023] dark:text-slate-100';
 
-const SLASH_CHIPS = ['/fix', '/explain', '/refactor', '/complexity'];
+const SLASH_CHIPS = ['/fix', '/explain', '/refactor', '/complexity', '@docs'];
 
 const CopilotDrawer = ({
     open,
@@ -41,6 +41,7 @@ const CopilotDrawer = ({
     const [visibility, setVisibility] = useState('private');
     const [prompt, setPrompt] = useState('');
     const [includeOutput, setIncludeOutput] = useState(Boolean(latestStderr));
+    const [useDocs, setUseDocs] = useState(false);
     const [messages, setMessages] = useState([]);
     const [busy, setBusy] = useState(false);
     const [showModelHub, setShowModelHub] = useState(false);
@@ -92,6 +93,7 @@ const CopilotDrawer = ({
                     copilotMode: payload.copilotMode || 'ask',
                     content: payload.content || '',
                     proposal: payload.proposal || null,
+                    citations: payload.citations || [],
                     modelUsed: payload.modelUsed || '',
                 },
             ]);
@@ -144,6 +146,7 @@ const CopilotDrawer = ({
                 language,
                 latestOutput: includeOutput ? latestStderr : '',
                 baseRevision,
+                useDocs,
             });
             setMessages((cur) => [
                 ...cur,
@@ -155,6 +158,7 @@ const CopilotDrawer = ({
                     copilotMode: reply.copilotMode,
                     content: reply.content,
                     proposal: reply.proposal,
+                    citations: reply.citations || [],
                     modelUsed: reply.modelUsed,
                 },
             ]);
@@ -484,6 +488,20 @@ const CopilotDrawer = ({
                             <p className="whitespace-pre-wrap text-slate-800 dark:text-slate-100">
                                 {msg.content}
                             </p>
+                            {msg.citations?.length > 0 && (
+                                <div className="mt-2 flex flex-wrap gap-1" aria-label="Knowledge citations">
+                                    {msg.citations.map((cite, idx) => (
+                                        <span
+                                            key={`${msg.messageId}-c-${cite.chunkId || idx}`}
+                                            className="rounded-md border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300"
+                                            title={cite.headingPath ? `${cite.title} — ${cite.headingPath}` : cite.title}
+                                        >
+                                            [{idx + 1}] {cite.title}
+                                            {cite.headingPath ? ` · ${cite.headingPath}` : ''}
+                                        </span>
+                                    ))}
+                                </div>
+                            )}
                             {msg.proposal?.hunks?.length > 0 && (
                                 <div className="mt-2 space-y-2 rounded-lg border border-slate-200 bg-white p-2 dark:border-[#29344e] dark:bg-[#080e20]">
                                     <div className="flex items-center justify-between text-[10px] font-bold">
@@ -534,16 +552,26 @@ const CopilotDrawer = ({
                                 {cmd}
                             </button>
                         ))}
-                        {latestStderr && (
-                            <label className="ml-auto flex items-center gap-1 text-[10px] text-slate-500">
+                        <div className="ml-auto flex items-center gap-2">
+                            <label className="flex items-center gap-1 text-[10px] text-slate-500">
                                 <input
                                     type="checkbox"
-                                    checked={includeOutput}
-                                    onChange={(e) => setIncludeOutput(e.target.checked)}
+                                    checked={useDocs}
+                                    onChange={(e) => setUseDocs(e.target.checked)}
                                 />
-                                @output
+                                @docs
                             </label>
-                        )}
+                            {latestStderr && (
+                                <label className="flex items-center gap-1 text-[10px] text-slate-500">
+                                    <input
+                                        type="checkbox"
+                                        checked={includeOutput}
+                                        onChange={(e) => setIncludeOutput(e.target.checked)}
+                                    />
+                                    @output
+                                </label>
+                            )}
+                        </div>
                     </div>
                     <div className="flex gap-2">
                         <input

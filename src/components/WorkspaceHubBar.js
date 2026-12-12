@@ -2,11 +2,17 @@ import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import {
     createProblem,
+    deleteKnowledgeDoc,
     devSignIn,
     getAuthState,
+    indexWorkspaceProblems,
+    ingestKnowledgeDoc,
     launchProblemRoom,
+    listKnowledgeDocs,
     listProblems,
+    searchKnowledge,
     signOut,
+    uploadKnowledgeFile,
 } from '../utils/productApi';
 
 const inputClass =
@@ -16,7 +22,16 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
     const [auth, setAuth] = useState(null);
     const [open, setOpen] = useState(false);
     const [selectedWorkspaceId, setSelectedWorkspaceId] = useState('');
+    const [hubTab, setHubTab] = useState('problems');
     const [problems, setProblems] = useState([]);
+    const [knowledgeDocs, setKnowledgeDocs] = useState([]);
+    const [knowledgeDraft, setKnowledgeDraft] = useState({
+        title: '',
+        visibility: 'all',
+        content: '',
+    });
+    const [knowledgeSearchQuery, setKnowledgeSearchQuery] = useState('');
+    const [knowledgeHits, setKnowledgeHits] = useState([]);
     const [loginDraft, setLoginDraft] = useState({ email: '', displayName: '' });
     const [newProblem, setNewProblem] = useState({
         title: '',
@@ -50,6 +65,9 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
         if (!open || !auth?.authenticated || !selectedWorkspaceId) return;
         listProblems(selectedWorkspaceId)
             .then((data) => setProblems(data.problems || []))
+            .catch(() => undefined);
+        listKnowledgeDocs(selectedWorkspaceId)
+            .then((data) => setKnowledgeDocs(data.documents || []))
             .catch(() => undefined);
     }, [open, auth?.authenticated, selectedWorkspaceId]);
 
@@ -113,6 +131,69 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                 hostName: auth.user?.displayName || 'Host',
             });
             onLaunchRoom(room);
+        } catch (error) {
+            toast.error(error.message);
+        }
+    };
+
+    const refreshKnowledge = async () => {
+        if (!selectedWorkspaceId) return;
+        const data = await listKnowledgeDocs(selectedWorkspaceId);
+        setKnowledgeDocs(data.documents || []);
+    };
+
+    const handleIngestKnowledge = async (event) => {
+        event.preventDefault();
+        if (!selectedWorkspaceId || !knowledgeDraft.title.trim() || !knowledgeDraft.content.trim()) return;
+        try {
+            const res = await ingestKnowledgeDoc(selectedWorkspaceId, {
+                title: knowledgeDraft.title.trim(),
+                visibility: knowledgeDraft.visibility,
+                content: knowledgeDraft.content,
+                sourceType: 'docs',
+            });
+            await refreshKnowledge();
+            setKnowledgeDraft({ title: '', visibility: 'all', content: '' });
+            toast.success(`Indexed ${res.chunkCount} chunk(s)`);
+        } catch (error) {
+            toast.error(error.message);
+        }
+    };
+
+    const handleUploadKnowledge = async (event) => {
+        const file = event.target.files?.[0];
+        if (!file || !selectedWorkspaceId) return;
+        try {
+            const res = await uploadKnowledgeFile(selectedWorkspaceId, file, file.name, knowledgeDraft.visibility);
+            await refreshKnowledge();
+            toast.success(`Uploaded ${file.name} (${res.chunkCount} chunks)`);
+        } catch (error) {
+            toast.error(error.message);
+        } finally {
+            event.target.value = '';
+        }
+    };
+
+    const handleIndexProblems = async () => {
+        if (!selectedWorkspaceId) return;
+        try {
+            const res = await indexWorkspaceProblems(selectedWorkspaceId);
+            await refreshKnowledge();
+            toast.success(`Indexed ${res.indexedCount} problem(s) (hidden tests excluded)`);
+        } catch (error) {
+            toast.error(error.message);
+        }
+    };
+
+    const handleKnowledgeSearch = async (event) => {
+        event.preventDefault();
+        if (!selectedWorkspaceId || !knowledgeSearchQuery.trim()) return;
+        try {
+            const res = await searchKnowledge(selectedWorkspaceId, {
+                query: knowledgeSearchQuery.trim(),
+                topK: 4,
+            });
+            setKnowledgeHits(res.hits || []);
         } catch (error) {
             toast.error(error.message);
         }
@@ -231,6 +312,29 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                 </select>
                             )}
 
+                            <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-white/5">
+                                <button
+                                    type="button"
+                                    onClick={() => setHubTab('problems')}
+                                    className={`flex-1 rounded-md px-2 py-1 text-[11px] font-bold ${
+                                        hubTab === 'problems' ? 'mode-chip' : 'text-slate-500'
+                                    }`}
+                                >
+                                    Problems ({problems.length})
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setHubTab('knowledge')}
+                                    className={`flex-1 rounded-md px-2 py-1 text-[11px] font-bold ${
+                                        hubTab === 'knowledge' ? 'mode-chip' : 'text-slate-500'
+                                    }`}
+                                >
+                                    Knowledge ({knowledgeDocs.length})
+                                </button>
+                            </div>
+
+                            {hubTab === 'problems' ? (
+                            <>
                             <div className="space-y-2">
                                 <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
                                     Problem Library ({problems.length})
@@ -316,6 +420,133 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                     Save Problem
                                 </button>
                             </form>
+                            </>
+                            ) : (
+                            <div className="space-y-3">
+                                <div className="flex items-center justify-between gap-2">
+                                    <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                                        Knowledge Base (RAG)
+                                    </h3>
+                                    <button
+                                        type="button"
+                                        onClick={handleIndexProblems}
+                                        className="rounded-lg border border-sync/50 px-2 py-1 text-[10px] font-bold text-sync hover:bg-sync/10"
+                                    >
+                                        Index Problems
+                                    </button>
+                                </div>
+
+                                <form onSubmit={handleKnowledgeSearch} className="flex gap-1.5">
+                                    <input
+                                        placeholder="Search workspace docs..."
+                                        value={knowledgeSearchQuery}
+                                        onChange={(e) => setKnowledgeSearchQuery(e.target.value)}
+                                        className={inputClass}
+                                    />
+                                    <button
+                                        type="submit"
+                                        className="shrink-0 rounded-lg bg-slate-800 px-2.5 py-1 text-[10px] font-bold text-white dark:bg-white/15"
+                                    >
+                                        Search
+                                    </button>
+                                </form>
+
+                                {knowledgeHits.length > 0 && (
+                                    <div className="space-y-1.5 rounded-xl border border-sky-400/30 bg-sky-500/5 p-2">
+                                        {knowledgeHits.map((h) => (
+                                            <div key={h.chunkId} className="text-[10px]">
+                                                <p className="font-bold text-slate-800 dark:text-slate-100">
+                                                    {h.title} {h.headingPath ? `· ${h.headingPath}` : ''}
+                                                </p>
+                                                <p className="line-clamp-2 text-slate-500">{h.content}</p>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+
+                                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                                    {knowledgeDocs.map((doc) => (
+                                        <div
+                                            key={doc.documentId}
+                                            className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 p-2 dark:border-[#2a3450]"
+                                        >
+                                            <div className="min-w-0">
+                                                <p className="truncate text-xs font-bold text-slate-800 dark:text-white">
+                                                    {doc.title}
+                                                </p>
+                                                <p className="text-[10px] text-slate-400">
+                                                    {doc.sourceType} · {doc.visibility} · {doc.chunkCount} chunks
+                                                </p>
+                                            </div>
+                                            {doc.scope !== 'global' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={async () => {
+                                                        await deleteKnowledgeDoc(selectedWorkspaceId, doc.documentId);
+                                                        await refreshKnowledge();
+                                                        toast.success('Removed from knowledge base');
+                                                    }}
+                                                    className="shrink-0 rounded border border-rose-400/40 px-1.5 py-0.5 text-[10px] font-bold text-rose-500"
+                                                >
+                                                    Delete
+                                                </button>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+
+                                <form onSubmit={handleIngestKnowledge} className="space-y-2 border-t border-slate-200 pt-2 dark:border-[#2a3450]">
+                                    <div className="flex gap-2">
+                                        <input
+                                            required
+                                            placeholder="Doc / Rubric title"
+                                            value={knowledgeDraft.title}
+                                            onChange={(e) =>
+                                                setKnowledgeDraft((c) => ({ ...c, title: e.target.value }))
+                                            }
+                                            className={inputClass}
+                                        />
+                                        <select
+                                            value={knowledgeDraft.visibility}
+                                            onChange={(e) =>
+                                                setKnowledgeDraft((c) => ({ ...c, visibility: e.target.value }))
+                                            }
+                                            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] dark:border-[#2d3652] dark:bg-[#0a1024]"
+                                        >
+                                            <option value="all">Everyone</option>
+                                            <option value="host-only">Host-only</option>
+                                        </select>
+                                    </div>
+                                    <textarea
+                                        rows={3}
+                                        required
+                                        placeholder="Markdown docs, rubric notes, or incident guide..."
+                                        value={knowledgeDraft.content}
+                                        onChange={(e) =>
+                                            setKnowledgeDraft((c) => ({ ...c, content: e.target.value }))
+                                        }
+                                        className={inputClass}
+                                    />
+                                    <div className="flex items-center justify-between gap-2">
+                                        <label className="cursor-pointer rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-bold text-slate-600 dark:border-[#2d3652] dark:text-slate-300">
+                                            Upload .md/.txt
+                                            <input
+                                                type="file"
+                                                accept=".md,.txt,.cs,.js,.py,.java,.go,.ts,.json,.yaml,.yml"
+                                                onChange={handleUploadKnowledge}
+                                                className="hidden"
+                                            />
+                                        </label>
+                                        <button
+                                            type="submit"
+                                            className="rounded-lg bg-sync px-3 py-1 text-[10px] font-extrabold text-[#062015]"
+                                        >
+                                            Add Knowledge Doc
+                                        </button>
+                                    </div>
+                                </form>
+                            </div>
+                            )}
                         </div>
                     )}
                 </section>

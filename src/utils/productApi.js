@@ -174,3 +174,65 @@ export const saveAiBudget = async (workspaceId, payload) =>
             body: JSON.stringify(payload),
         })
     );
+
+export const listKnowledgeDocs = async (workspaceId) =>
+    parseJson(
+        await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge`, {
+            credentials: 'same-origin',
+        })
+    );
+
+export const ingestKnowledgeDoc = async (workspaceId, payload) =>
+    parseJson(
+        await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const uploadKnowledgeFile = async (workspaceId, file, title = '', visibility = 'all') => {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (title) formData.append('title', title);
+    formData.append('visibility', visibility);
+    return parseJson(
+        await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/upload`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            body: formData,
+        })
+    );
+};
+
+export const indexWorkspaceProblems = async (workspaceId) =>
+    parseJson(
+        await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/index-problems`, {
+            method: 'POST',
+            credentials: 'same-origin',
+        })
+    );
+
+export const searchKnowledge = async (workspaceId, payload) =>
+    parseJson(
+        await fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/search`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const deleteKnowledgeDoc = async (workspaceId, documentId) => {
+    const res = await fetch(
+        `/api/workspaces/${encodeURIComponent(workspaceId)}/knowledge/${encodeURIComponent(documentId)}`,
+        {
+            method: 'DELETE',
+            credentials: 'same-origin',
+        }
+    );
+    if (!res.ok) {
+        await parseJson(res);
+    }
+};

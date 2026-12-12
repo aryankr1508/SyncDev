@@ -9,6 +9,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using SyncDev.Contracts.Execution.V1;
 using SyncDev.Contracts.Intelligence.V1;
+using SyncDev.Contracts.Knowledge.V1;
 using SyncDev.Domain.Primitives;
 using SyncDev.Gateway.Consumers;
 using SyncDev.Gateway.Controllers;
@@ -58,6 +59,13 @@ builder.Services.AddGrpcClient<IntelligenceGrpc.IntelligenceGrpcClient>(options 
     options.Address = new Uri(intelligenceAddress);
 }).AddHttpMessageHandler(sp =>
     new ServiceJwtDelegatingHandler(sp.GetRequiredService<ServiceTokenService>(), "syncdev-intelligence"));
+
+var knowledgeAddress = builder.Configuration["Services:KnowledgeUrl"] ?? "http://syncdev-knowledge";
+builder.Services.AddGrpcClient<KnowledgeGrpc.KnowledgeGrpcClient>(options =>
+{
+    options.Address = new Uri(knowledgeAddress);
+}).AddHttpMessageHandler(sp =>
+    new ServiceJwtDelegatingHandler(sp.GetRequiredService<ServiceTokenService>(), "syncdev-knowledge"));
 
 var knownProxies = builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? [];
 var knownNetworks = builder.Configuration.GetSection("ReverseProxy:KnownNetworks").Get<string[]>() ?? [];
