@@ -70,7 +70,8 @@ else
     var piston = builder.AddContainer("piston", "ghcr.io/engineer-man/piston")
         .WithImageSHA256("2f66b7456189c4d713aa986d98eccd0b6ee16d26c7ec5f21b30e942756fd127a")
         .WithContainerRuntimeArgs("--privileged")
-        .WithHttpEndpoint(port: 2000, targetPort: 2000, name: "http");
+        .WithHttpEndpoint(port: 2000, targetPort: 2000, name: "http")
+        .WithVolume("syncdev-piston", "/piston/packages");
 
     foreach (var svc in services)
     {
