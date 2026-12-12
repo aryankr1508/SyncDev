@@ -1,0 +1,134 @@
+using System.Net;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.EntityFrameworkCore;
+using SyncDev.Gateway.Controllers;
+using SyncDev.Gateway.Data;
+using SyncDev.Gateway.Services;
+using SyncDev.Messaging;
+using SyncDev.ServiceDefaults;
+
+var builder = WebApplication.CreateBuilder(args);
+
+builder.AddSyncDevServiceDefaults();
+builder.Services.AddSyncDevMessaging(builder.Configuration);
+builder.Services.AddSingleton(TimeProvider.System);
+
+// Always register CoreDbContext and fail fast if ConnectionStrings:syncdev is missing at runtime.
+builder.Services.AddDbContext<CoreDbContext>((sp, options) =>
+{
+    var config = sp.GetRequiredService<IConfiguration>();
+    var syncdevConn = config.GetConnectionString("syncdev");
+    if (string.IsNullOrWhiteSpace(syncdevConn))
+    {
+        throw new InvalidOperationException("ConnectionStrings:syncdev must be configured.");
+    }
+
+    options.UseNpgsql(
+            syncdevConn,
+            npgsql => npgsql.MigrationsHistoryTable("__EFMigrationsHistory", CoreDbContext.SchemaName))
+        .UseSnakeCaseNamingConvention();
+});
+
+if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("syncdev")))
+{
+    builder.EnrichNpgsqlDbContext<CoreDbContext>();
+}
+
+var knownProxies = builder.Configuration.GetSection("ReverseProxy:KnownProxies").Get<string[]>() ?? [];
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = 1;
+    options.KnownProxies.Clear();
+    options.KnownIPNetworks.Clear();
+
+    // Only trust explicitly configured proxies; raw X-Forwarded-For from arbitrary clients is ignored.
+    foreach (var proxy in knownProxies)
+    {
+        if (IPAddress.TryParse(proxy, out var ip))
+        {
+            options.KnownProxies.Add(ip);
+        }
+    }
+});
+
+builder.Services.AddMemoryCache(options => options.SizeLimit = 10_000);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.Headers.CacheControl = "no-store";
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            new { message = "Too many room actions. Try again in a minute." },
+            cancellationToken);
+    };
+
+    options.AddPolicy(RoomSyncController.ActionRateLimitPolicy, httpContext =>
+    {
+        var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            remoteIp,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 180,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true,
+            });
+    });
+});
+
+builder.Services.AddScoped<RoomSyncService>();
+builder.Services.AddHostedService<OutboxRelayHostedService>();
+builder.Services.AddHostedService<RoomRetentionHostedService>();
+
+builder.Services.AddControllersWithViews();
+builder.Services.AddProblemDetails();
+builder.Services.AddSignalR();
+builder.Services.AddOpenApi();
+builder.Services.AddReverseProxy();
+
+var app = builder.Build();
+
+// Fail fast on startup if CoreDbContext cannot resolve its configuration (e.g. missing ConnectionStrings:syncdev).
+using (var validationScope = app.Services.CreateScope())
+{
+    _ = validationScope.ServiceProvider.GetRequiredService<DbContextOptions<CoreDbContext>>();
+}
+
+// Migrations run automatically only in Development or when explicitly enabled (e.g. integration tests);
+// production deployments run migrations in a separate deploy step before starting instances.
+if (app.Environment.IsDevelopment() || builder.Configuration.GetValue<bool>("Database:MigrateOnStartup"))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<CoreDbContext>();
+    if (db.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
+    {
+        await db.Database.MigrateAsync();
+    }
+}
+
+if (knownProxies.Length > 0)
+{
+    app.UseForwardedHeaders();
+}
+app.UseMiddleware<CorrelationIdMiddleware>();
+app.UseExceptionHandler();
+app.UseRateLimiter();
+
+if (app.Environment.IsDevelopment())
+{
+    app.MapOpenApi();
+}
+
+app.MapControllers();
+app.MapSyncDevDefaultEndpoints();
+
+app.Run();
+
+namespace SyncDev.Gateway
+{
+    public sealed class GatewayEntryPoint;
+}

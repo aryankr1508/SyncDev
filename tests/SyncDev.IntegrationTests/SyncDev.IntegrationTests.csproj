@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>SyncDev.IntegrationTests</RootNamespace>
+    <AssemblyName>SyncDev.IntegrationTests</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="Testcontainers.Redpanda" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio" PrivateAssets="All" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\services\SyncDev.Gateway\SyncDev.Gateway.csproj" />
+    <ProjectReference Include="..\..\services\SyncDev.Integrations\SyncDev.Integrations.csproj" />
+    <ProjectReference Include="..\..\shared\SyncDev.Contracts\SyncDev.Contracts.csproj" />
+    <ProjectReference Include="..\..\shared\SyncDev.Messaging\SyncDev.Messaging.csproj" />
+  </ItemGroup>
+</Project>
