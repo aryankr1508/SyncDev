@@ -8,6 +8,7 @@ using SyncDev.Domain.Primitives;
 using SyncDev.Intelligence.Data;
 using SyncDev.Intelligence.Data.Entities;
 using SyncDev.Intelligence.Security;
+using SyncDev.ServiceDefaults;
 
 namespace SyncDev.Intelligence.Services;
 
@@ -671,6 +672,7 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
             BaseRevision = proposal.BaseRevision,
             Language = proposal.Language,
             HunksJson = proposal.HunksJson,
+            CodeSha256 = proposal.CodeSha256 ?? string.Empty,
         };
     }
 
@@ -697,12 +699,27 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
 
     public override async Task<OperationAck> CompleteVerification(CompleteVerificationRequest request, ServerCallContext context)
     {
-        // Authorization: only Gateway service JWT can call this
+        // Authorization: only Gateway service JWT (issuer=syncdev-gateway) can call this
         var httpContext = context.GetHttpContext();
-        if (httpContext?.User?.Identity?.IsAuthenticated != true)
+        var authHeader = httpContext?.Request.Headers.Authorization.ToString();
+        var bearer = authHeader?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true
+            ? authHeader["Bearer ".Length..].Trim()
+            : null;
+
+        if (string.IsNullOrWhiteSpace(bearer))
         {
-            throw new RpcException(new Status(StatusCode.PermissionDenied, "Unauthenticated."));
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Missing service token."));
         }
+
+        var tokens = httpContext?.RequestServices.GetRequiredService<SyncDev.ServiceDefaults.ServiceTokenService>();
+        string? error = null;
+        if (tokens is null || !tokens.TryValidateToken(bearer, "syncdev-intelligence", out error))
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, error ?? "Invalid service token."));
+        }
+
+        // Additional check: issuer must be syncdev-gateway (enforced by TryValidateToken)
+        // Token audience is already validated as "syncdev-intelligence"
 
         var proposal = await _db.AiProposals
             .FirstOrDefaultAsync(p => p.ProposalId == request.ProposalId && p.RoomId == request.RoomId, context.CancellationToken);

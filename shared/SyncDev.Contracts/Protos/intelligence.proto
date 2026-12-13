@@ -206,6 +206,7 @@ message ProposalDetailsResponse {
   string base_revision = 5;
   string language = 6;
   string hunks_json = 7;
+  string code_sha256 = 8;
 }
 
 message UpdateProposalStatusRequest {
