@@ -468,7 +468,7 @@ public sealed class IntelligenceAndCopilotTests
         private readonly string _roomId;
         private readonly string _proposalId;
         private readonly string _hunksJson;
-        private string _status = "pending";
+        private string _status = "verified";
 
         public FakeIntelligenceClient(string roomId, string proposalId, string hunksJson)
         {

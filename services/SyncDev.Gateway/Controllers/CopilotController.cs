@@ -1,13 +1,17 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.EntityFrameworkCore;
+using SyncDev.Contracts.Execution.V1;
 using SyncDev.Contracts.Intelligence.V1;
 using SyncDev.Contracts.Knowledge.V1;
 using SyncDev.Domain.Primitives;
+using SyncDev.Gateway.Data.Entities;
 using SyncDev.Gateway.Hubs;
 using SyncDev.Gateway.Services;
 
@@ -23,6 +27,7 @@ public sealed partial class CopilotController : ControllerBase
     private readonly WorkspaceContextService _workspaceContext;
     private readonly IntelligenceGrpc.IntelligenceGrpcClient _intelligence;
     private readonly KnowledgeGrpc.KnowledgeGrpcClient _knowledge;
+    private readonly ExecutionGrpc.ExecutionGrpcClient _execution;
     private readonly IHubContext<RoomHub> _hubContext;
     private readonly RoomConnectionTracker _tracker;
     private readonly ILogger<CopilotController> _logger;
@@ -32,6 +37,7 @@ public sealed partial class CopilotController : ControllerBase
         WorkspaceContextService workspaceContext,
         IntelligenceGrpc.IntelligenceGrpcClient intelligence,
         KnowledgeGrpc.KnowledgeGrpcClient knowledge,
+        ExecutionGrpc.ExecutionGrpcClient execution,
         IHubContext<RoomHub> hubContext,
         RoomConnectionTracker tracker,
         ILogger<CopilotController> logger)
@@ -40,6 +46,7 @@ public sealed partial class CopilotController : ControllerBase
         _workspaceContext = workspaceContext;
         _intelligence = intelligence;
         _knowledge = knowledge;
+        _execution = execution;
         _hubContext = hubContext;
         _tracker = tracker;
         _logger = logger;
@@ -392,9 +399,10 @@ public sealed partial class CopilotController : ControllerBase
             return NotFound(new { message = "AI proposal was not found for this room." });
         }
 
-        if (!string.Equals(storedProposal.Status, "pending", StringComparison.OrdinalIgnoreCase))
+        // Only verified proposals can be applied
+        if (!string.Equals(storedProposal.Status, "verified", StringComparison.OrdinalIgnoreCase))
         {
-            return Conflict(new { message = $"Proposal cannot be applied because its status is '{storedProposal.Status}'." });
+            return Conflict(new { message = $"Proposal cannot be applied because its status is '{storedProposal.Status}'. Only verified proposals can be applied." });
         }
 
         List<EditHunk>? storedHunks;
@@ -471,6 +479,174 @@ public sealed partial class CopilotController : ControllerBase
 
             return StatusCode(ex.StatusCode, new { message = ex.Message });
         }
+    }
+
+    [HttpPost("verify")]
+    public async Task<IActionResult> VerifyProposal(
+        string roomId,
+        [FromBody] VerifyProposalRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.ProposalId))
+        {
+            return BadRequest(new { message = "A server-issued proposalId is required." });
+        }
+
+        try
+        {
+            var (room, client) = await _roomSync.AuthenticateRoomMemberAsync(
+                roomId,
+                request.ClientId,
+                request.ClientToken,
+                cancellationToken);
+
+            if (!RoomSyncService.CanClientEdit(client.Role, room.EditPolicy))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Your role cannot trigger verification in this room." });
+            }
+
+            var proposalId = request.ProposalId.Trim();
+            var storedProposal = await GetProposalOrThrow(proposalId, roomId, cancellationToken);
+
+            if (!string.Equals(storedProposal.Status, "pending_verification", StringComparison.OrdinalIgnoreCase))
+            {
+                return Conflict(new { message = $"Proposal is not pending verification (status: {storedProposal.Status})." });
+            }
+
+            var baseCode = await GetCodeAtRevisionAsync(roomId, storedProposal.BaseRevision, cancellationToken);
+            if (string.IsNullOrEmpty(baseCode))
+            {
+                return NotFound(new { message = "Base revision not found for proposal." });
+            }
+
+            var storedHunks = DeserializeHunks(storedProposal.HunksJson);
+            if (storedHunks is null || storedHunks.Count == 0)
+            {
+                return BadRequest(new { message = "Stored proposal contains no valid hunks." });
+            }
+
+            var applyResult = SnippetAnchor.TryApplyHunks(baseCode, storedHunks);
+            if (!applyResult.Applied)
+            {
+                await MarkProposalStaleAsync(proposalId, roomId, cancellationToken);
+                return Conflict(new { message = "Proposal is stale and could not be anchored to base revision." });
+            }
+
+            var patchedCode = applyResult.UpdatedCode;
+            var codeSha256 = ComputeSha256(patchedCode);
+
+            var allTests = await _roomSync.GetAllTestsForVerificationAsync(roomId, cancellationToken);
+            if (allTests.Count == 0)
+            {
+                await CompleteVerificationAsync(proposalId, roomId, false, string.Empty, codeSha256, "unverified – no test cases", cancellationToken);
+                return Ok(new { verified = false, reason = "no test cases", codeSha256 });
+            }
+
+            var evalResponse = await RunEvaluationAsync(roomId, storedProposal, patchedCode, allTests, cancellationToken);
+            if (evalResponse is null)
+            {
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Execution service is temporarily unavailable." });
+            }
+
+            var passed = evalResponse.Verified && evalResponse.PassedCount == evalResponse.TotalCount;
+            var summary = passed
+                ? $"Verified: {evalResponse.PassedCount}/{evalResponse.TotalCount} tests passed (hidden: {evalResponse.Results.Count(r => r.IsHidden && r.Passed)}/{evalResponse.Results.Count(r => r.IsHidden)})"
+                : $"Failed: {evalResponse.PassedCount}/{evalResponse.TotalCount} tests passed";
+
+            await CompleteVerificationAsync(proposalId, roomId, passed, evalResponse.EvaluationId, codeSha256, summary, cancellationToken);
+
+            return Ok(new
+            {
+                verified = passed,
+                evaluationId = evalResponse.EvaluationId,
+                codeSha256,
+                passedCount = evalResponse.PassedCount,
+                totalCount = evalResponse.TotalCount,
+            });
+        }
+        catch (RoomSyncException ex)
+        {
+            return StatusCode(ex.StatusCode, new { message = ex.Message });
+        }
+        catch (RpcException ex)
+        {
+            return MapRpcError(ex);
+        }
+    }
+
+    public sealed record VerifyProposalRequest(
+        string ClientId,
+        string ClientToken,
+        string ProposalId);
+
+    private async Task<ProposalDetailsResponse> GetProposalOrThrow(string proposalId, string roomId, CancellationToken ct)
+    {
+        var proposal = await _intelligence.GetProposalAsync(new GetProposalRequest { ProposalId = proposalId, RoomId = roomId }, cancellationToken: ct);
+        if (!proposal.Found) throw new RoomSyncException(StatusCodes.Status404NotFound, "AI proposal was not found for this room.");
+        return proposal;
+    }
+
+    private async Task<string?> GetCodeAtRevisionAsync(string roomId, string revision, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(revision)) return null;
+        var db = _roomSync.GetDbContext();
+        var roomEvent = await db.RoomEvents.AsNoTracking().FirstOrDefaultAsync(e => e.RoomId == roomId && e.Revision == revision && !string.IsNullOrEmpty(e.Code), cancellationToken);
+        return roomEvent?.Code;
+    }
+
+    private static List<EditHunk>? DeserializeHunks(string json)
+    {
+        try { return JsonSerializer.Deserialize<List<EditHunk>>(json, JsonOptions); }
+        catch (JsonException) { return null; }
+    }
+
+    private static string ComputeSha256(string input)
+    {
+        var bytes = Encoding.UTF8.GetBytes(input);
+        var hash = SHA256.HashData(bytes);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private async Task MarkProposalStaleAsync(string proposalId, string roomId, CancellationToken ct)
+    {
+        await _intelligence.UpdateProposalStatusAsync(new UpdateProposalStatusRequest { ProposalId = proposalId, RoomId = roomId, Status = "stale", ActorId = "system" }, cancellationToken: ct);
+    }
+
+    private async Task<EvaluateCodeResponse?> RunEvaluationAsync(string roomId, ProposalDetailsResponse proposal, string source, List<RoomTestEntity> tests, CancellationToken ct)
+    {
+        var evalRequest = new EvaluateCodeRequest
+        {
+            RoomId = roomId,
+            Revision = proposal.BaseRevision,
+            Language = proposal.Language,
+            Source = source,
+            TimeoutMs = 30000,
+        };
+        evalRequest.TestCases.AddRange(tests.Select(t => new EvaluationTestCase
+        {
+            TestId = t.TestId,
+            Label = t.Label,
+            Stdin = t.Stdin,
+            ExpectedOutput = t.ExpectedOutput,
+            IsHidden = t.IsHidden,
+        }));
+
+        try { return await _execution.EvaluateAsync(evalRequest, cancellationToken: ct); }
+        catch (RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.DeadlineExceeded) { return null; }
+        catch (RpcException) { return null; }
+    }
+
+    private async Task CompleteVerificationAsync(string proposalId, string roomId, bool passed, string evaluationId, string codeSha256, string summary, CancellationToken ct)
+    {
+        await _intelligence.CompleteVerificationAsync(new CompleteVerificationRequest
+        {
+            ProposalId = proposalId,
+            RoomId = roomId,
+            Passed = passed,
+            EvaluationId = evaluationId,
+            CodeSha256 = codeSha256,
+            VerificationSummary = summary,
+        }, cancellationToken: ct);
     }
 
     private async Task TryUpdateProposalStatusAsync(

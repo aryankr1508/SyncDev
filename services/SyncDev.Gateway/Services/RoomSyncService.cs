@@ -1161,7 +1161,7 @@ public sealed class RoomSyncService
         }
     }
 
-    private static bool CanClientEdit(string rawRole, string rawEditPolicy)
+    public static bool CanClientEdit(string rawRole, string rawEditPolicy)
     {
         if (!RoomPolicies.TryParseRoomRole(rawRole, out var role))
         {
@@ -1200,5 +1200,16 @@ public sealed class RoomSyncService
         {
             return [];
         }
+    }
+
+    public CoreDbContext GetDbContext() => _db;
+
+    public async Task<List<RoomTestEntity>> GetAllTestsForVerificationAsync(string roomId, CancellationToken cancellationToken)
+    {
+        return await _db.RoomTests
+            .AsNoTracking()
+            .Where(t => t.RoomId == roomId)
+            .OrderBy(t => t.CreatedAt)
+            .ToListAsync(cancellationToken);
     }
 }

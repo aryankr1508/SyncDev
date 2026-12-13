@@ -92,9 +92,25 @@ namespace SyncDev.Intelligence.Data.Migrations
                         .HasColumnType("character varying(160)")
                         .HasColumnName("base_revision");
 
+                    b.Property<string>("CodeSha256")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasDefaultValue("")
+                        .HasColumnName("code_sha256");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
+
+                    b.Property<string>("EvaluationId")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)")
+                        .HasDefaultValue("")
+                        .HasColumnName("evaluation_id");
 
                     b.Property<string>("HunksJson")
                         .IsRequired()
@@ -122,8 +138,8 @@ namespace SyncDev.Intelligence.Data.Migrations
                     b.Property<string>("Status")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
-                        .HasMaxLength(16)
-                        .HasColumnType("character varying(16)")
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)")
                         .HasDefaultValue("pending")
                         .HasColumnName("status");
 

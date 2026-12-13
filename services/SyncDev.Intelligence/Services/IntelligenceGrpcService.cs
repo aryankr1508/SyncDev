@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Grpc.Core;
+using Grpc.AspNetCore.Server;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using SyncDev.Contracts.Intelligence.V1;
 using SyncDev.Domain.Primitives;
@@ -691,6 +693,47 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         proposal.ResolvedAt = _timeProvider.GetUtcNow();
         await _db.SaveChangesAsync(context.CancellationToken);
         return new OperationAck { Ok = true, Message = "Updated." };
+    }
+
+    public override async Task<OperationAck> CompleteVerification(CompleteVerificationRequest request, ServerCallContext context)
+    {
+        // Authorization: only Gateway service JWT can call this
+        var httpContext = context.GetHttpContext();
+        if (httpContext?.User?.Identity?.IsAuthenticated != true)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Unauthenticated."));
+        }
+
+        var proposal = await _db.AiProposals
+            .FirstOrDefaultAsync(p => p.ProposalId == request.ProposalId && p.RoomId == request.RoomId, context.CancellationToken);
+        if (proposal is null)
+        {
+            return new OperationAck { Ok = false, Message = "Proposal not found." };
+        }
+
+        if (!string.Equals(proposal.Status, "pending_verification", StringComparison.OrdinalIgnoreCase))
+        {
+            return new OperationAck { Ok = false, Message = $"Proposal is not pending verification (status: {proposal.Status})." };
+        }
+
+        if (request.Passed)
+        {
+            proposal.Status = "verified";
+            proposal.Verified = true;
+            proposal.EvaluationId = request.EvaluationId ?? string.Empty;
+            proposal.CodeSha256 = request.CodeSha256 ?? string.Empty;
+            proposal.VerificationSummary = request.VerificationSummary ?? "Verified by server evaluation.";
+        }
+        else
+        {
+            proposal.Status = "failed";
+            proposal.Verified = false;
+            proposal.VerificationSummary = request.VerificationSummary ?? "No verified fix found.";
+        }
+
+        proposal.ResolvedAt = _timeProvider.GetUtcNow();
+        await _db.SaveChangesAsync(context.CancellationToken);
+        return new OperationAck { Ok = true, Message = "Verification completed." };
     }
 
     private static CopilotMode ParseCopilotMode(string? mode) => mode?.Trim().ToLowerInvariant() switch
