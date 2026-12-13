@@ -463,12 +463,243 @@ public sealed class IntelligenceAndCopilotTests
         Assert.Contains("return a - b", replayJson, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task VerifyProposalNoTestCasesReturnsUnverified()
+    {
+        const string storedHunks = "[{\"filePath\":\"main\",\"startLine\":2,\"endLine\":2,\"originalSnippet\":\"    return a - b\",\"replacementSnippet\":\"    return a + b\",\"reason\":\"Fix bug\"}]";
+
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory()
+            .WithWebHostBuilder(b => b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IntelligenceGrpc.IntelligenceGrpcClient>();
+                var fake = new FakeIntelligenceClient("verify-room-2", "prop-verify-2", storedHunks);
+                fake.SetStatus("pending_verification");
+                services.AddSingleton<IntelligenceGrpc.IntelligenceGrpcClient>(fake);
+            }));
+        using var client = factory.CreateClient();
+
+        const string roomId = "verify-room-2";
+        const string hostClientId = "host-v-2";
+        const string hostToken = "host-v-secret-2";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "verify-host-key-2",
+            mode = "debugging",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "def add(a, b):\n    return a - b\n",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var verifyResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/verify", new
+        {
+            clientId = hostClientId,
+            clientToken = hostToken,
+            proposalId = "prop-verify-2",
+        });
+        Assert.Equal(HttpStatusCode.OK, verifyResp.StatusCode);
+
+        using var verifyDoc = JsonDocument.Parse(await verifyResp.Content.ReadAsStringAsync());
+        Assert.False(verifyDoc.RootElement.GetProperty("verified").GetBoolean());
+        Assert.Equal("no test cases", verifyDoc.RootElement.GetProperty("reason").GetString());
+    }
+
+    [Fact]
+    public async Task VerifyProposalStaleProposalReturnsConflict()
+    {
+        const string storedHunks = "[{\"filePath\":\"main\",\"startLine\":2,\"endLine\":2,\"originalSnippet\":\"    return a - b\",\"replacementSnippet\":\"    return a + b\",\"reason\":\"Fix bug\"}]";
+
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory()
+            .WithWebHostBuilder(b => b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IntelligenceGrpc.IntelligenceGrpcClient>();
+                var fake = new FakeIntelligenceClient("verify-room-3", "prop-verify-3", storedHunks);
+                fake.SetStatus("pending_verification");
+                services.AddSingleton<IntelligenceGrpc.IntelligenceGrpcClient>(fake);
+            }));
+        using var client = factory.CreateClient();
+
+        const string roomId = "verify-room-3";
+        const string hostClientId = "host-v-3";
+        const string hostToken = "host-v-secret-3";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "verify-host-key-3",
+            mode = "debugging",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "def add(a, b):\n    return a * b\n",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var testResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "test-upsert",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            test = new { id = "test-1", label = "Basic", stdin = "", expectedOutput = "3", hidden = false },
+        });
+        Assert.Equal(HttpStatusCode.OK, testResp.StatusCode);
+
+        var verifyResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/verify", new
+        {
+            clientId = hostClientId,
+            clientToken = hostToken,
+            proposalId = "prop-verify-3",
+        });
+        Assert.Equal(HttpStatusCode.Conflict, verifyResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task PendingVerificationProposalHiddenFromProposalLists()
+    {
+        const string storedHunks = "[{\"filePath\":\"main\",\"startLine\":2,\"endLine\":2,\"originalSnippet\":\"    return a - b\",\"replacementSnippet\":\"    return a + b\",\"reason\":\"Fix bug\"}]";
+
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory()
+            .WithWebHostBuilder(b => b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IntelligenceGrpc.IntelligenceGrpcClient>();
+                var fake = new FakeIntelligenceClient("verify-room-5", "prop-verify-5", storedHunks);
+                fake.SetStatus("pending_verification");
+                services.AddSingleton<IntelligenceGrpc.IntelligenceGrpcClient>(fake);
+            }));
+        using var client = factory.CreateClient();
+
+        const string roomId = "verify-room-5";
+        const string hostClientId = "host-v-5";
+        const string hostToken = "host-v-secret-5";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "verify-host-key-5",
+            mode = "debugging",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        // Set code so the room is fully initialized
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "def add(a, b):\n    return a - b\n",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var messagesResp = await client.GetAsync($"/api/rooms/{roomId}/copilot/messages?clientId={hostClientId}&clientToken={hostToken}");
+        Assert.Equal(HttpStatusCode.OK, messagesResp.StatusCode);
+
+        using var messagesDoc = JsonDocument.Parse(await messagesResp.Content.ReadAsStringAsync());
+        var messages = messagesDoc.RootElement.GetProperty("messages");
+        Assert.Equal(JsonValueKind.Array, messages.ValueKind);
+        Assert.Equal(0, messages.GetArrayLength());
+    }
+
+    [Fact]
+    public async Task ApplyProposalAcceptsVerifiedStatus()
+    {
+        const string storedHunks = "[{\"filePath\":\"main\",\"startLine\":2,\"endLine\":2,\"originalSnippet\":\"    return a - b\",\"replacementSnippet\":\"    return a + b\",\"reason\":\"Fix bug\"}]";
+
+        // Test with "verified" status (agent-verified) - no code_sha256 check
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory()
+            .WithWebHostBuilder(b => b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IntelligenceGrpc.IntelligenceGrpcClient>();
+                var fake = new FakeIntelligenceClient("apply-room-v", "prop-apply-v", storedHunks);
+                fake.SetStatus("verified");
+                // Don't set CodeSha256 so the check is skipped
+                services.AddSingleton<IntelligenceGrpc.IntelligenceGrpcClient>(fake);
+            }));
+        using var client = factory.CreateClient();
+
+        const string roomId = "apply-room-v";
+        const string hostClientId = "host-a-v";
+        const string hostToken = "host-a-secret-v";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "apply-host-key-v",
+            mode = "debugging",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "def add(a, b):\n    return a - b\n",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var applyResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/apply", new
+        {
+            clientId = hostClientId,
+            clientToken = hostToken,
+            proposalId = "prop-apply-v",
+            summary = "Fix subtraction to addition",
+        });
+        Assert.Equal(HttpStatusCode.OK, applyResp.StatusCode);
+
+        using var applyDoc = JsonDocument.Parse(await applyResp.Content.ReadAsStringAsync());
+        Assert.True(applyDoc.RootElement.GetProperty("applied").GetBoolean());
+    }
+
     private sealed class FakeIntelligenceClient : IntelligenceGrpc.IntelligenceGrpcClient
     {
         private readonly string _roomId;
         private readonly string _proposalId;
         private readonly string _hunksJson;
-        private string _status = "verified";
+        private string _status = "pending";
+        private string _codeSha256 = "";
+        private string _baseRevision = "r1";
 
         public FakeIntelligenceClient(string roomId, string proposalId, string hunksJson)
         {
@@ -476,6 +707,10 @@ public sealed class IntelligenceAndCopilotTests
             _proposalId = proposalId;
             _hunksJson = hunksJson;
         }
+
+        public void SetStatus(string status) => _status = status;
+        public void SetCodeSha256(string sha) => _codeSha256 = sha;
+        public void SetBaseRevision(string rev) => _baseRevision = rev;
 
         public override AsyncUnaryCall<ProposalDetailsResponse> GetProposalAsync(
             GetProposalRequest request,
@@ -489,6 +724,8 @@ public sealed class IntelligenceAndCopilotTests
                 RoomId = _roomId,
                 Status = _status,
                 HunksJson = _hunksJson,
+                CodeSha256 = _codeSha256,
+                BaseRevision = _baseRevision,
             };
             return new AsyncUnaryCall<ProposalDetailsResponse>(
                 Task.FromResult(resp),
@@ -509,6 +746,38 @@ public sealed class IntelligenceAndCopilotTests
 
             return new AsyncUnaryCall<OperationAck>(
                 Task.FromResult(new OperationAck { Ok = true }),
+                Task.FromResult(new Metadata()),
+                () => Status.DefaultSuccess,
+                () => [],
+                () => { });
+        }
+
+        public override AsyncUnaryCall<OperationAck> CompleteVerificationAsync(
+            CompleteVerificationRequest request,
+            CallOptions options)
+        {
+            if (request.ProposalId == _proposalId && request.RoomId == _roomId)
+            {
+                _status = request.Passed ? "verified" : "failed";
+                _codeSha256 = request.CodeSha256;
+            }
+
+            return new AsyncUnaryCall<OperationAck>(
+                Task.FromResult(new OperationAck { Ok = true }),
+                Task.FromResult(new Metadata()),
+                () => Status.DefaultSuccess,
+                () => [],
+                () => { });
+        }
+
+        public override AsyncUnaryCall<ThreadMessagesResponse> ListThreadMessagesAsync(
+            ThreadQueryRequest request,
+            CallOptions options)
+        {
+            var resp = new ThreadMessagesResponse();
+            // Return empty messages for tests
+            return new AsyncUnaryCall<ThreadMessagesResponse>(
+                Task.FromResult(resp),
                 Task.FromResult(new Metadata()),
                 () => Status.DefaultSuccess,
                 () => [],

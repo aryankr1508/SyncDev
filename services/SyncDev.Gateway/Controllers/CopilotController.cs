@@ -399,10 +399,11 @@ public sealed partial class CopilotController : ControllerBase
             return NotFound(new { message = "AI proposal was not found for this room." });
         }
 
-        // Only verified proposals can be applied
-        if (!string.Equals(storedProposal.Status, "verified", StringComparison.OrdinalIgnoreCase))
+        // Accept both human-reviewed (pending) and agent-verified (verified) proposals
+        var allowedStatuses = new[] { "pending", "verified" };
+        if (!allowedStatuses.Contains(storedProposal.Status, StringComparer.OrdinalIgnoreCase))
         {
-            return Conflict(new { message = $"Proposal cannot be applied because its status is '{storedProposal.Status}'. Only verified proposals can be applied." });
+            return Conflict(new { message = $"Proposal cannot be applied because its status is '{storedProposal.Status}'. Only pending or verified proposals can be applied." });
         }
 
         List<EditHunk>? storedHunks;
@@ -433,6 +434,19 @@ public sealed partial class CopilotController : ControllerBase
                 request.Summary,
                 correlationId,
                 cancellationToken);
+
+            // For verified proposals, ensure the applied code matches the verified code_sha256
+            if (string.Equals(storedProposal.Status, "verified", StringComparison.OrdinalIgnoreCase)
+                && !string.IsNullOrEmpty(storedProposal.CodeSha256))
+            {
+                var appliedCodeSha256 = ComputeSha256(state.Code);
+                if (!string.Equals(appliedCodeSha256, storedProposal.CodeSha256, StringComparison.OrdinalIgnoreCase))
+                {
+                    // Room code diverged after verification - reject
+                    await TryUpdateProposalStatusAsync(proposalId, roomId, "stale", request.ClientId, cancellationToken);
+                    return Conflict(new { message = "Room code has changed since verification; proposal is stale." });
+                }
+            }
 
             await TryUpdateProposalStatusAsync(proposalId, roomId, "applied", request.ClientId, cancellationToken);
             await _workspaceContext.RecordAuditAsync(
@@ -550,7 +564,7 @@ public sealed partial class CopilotController : ControllerBase
 
             var passed = evalResponse.Verified && evalResponse.PassedCount == evalResponse.TotalCount;
             var summary = passed
-                ? $"Verified: {evalResponse.PassedCount}/{evalResponse.TotalCount} tests passed (hidden: {evalResponse.Results.Count(r => r.IsHidden && r.Passed)}/{evalResponse.Results.Count(r => r.IsHidden)})"
+                ? $"Verified: {evalResponse.PassedCount}/{evalResponse.TotalCount} tests passed"
                 : $"Failed: {evalResponse.PassedCount}/{evalResponse.TotalCount} tests passed";
 
             await CompleteVerificationAsync(proposalId, roomId, passed, evalResponse.EvaluationId, codeSha256, summary, cancellationToken);
@@ -560,8 +574,6 @@ public sealed partial class CopilotController : ControllerBase
                 verified = passed,
                 evaluationId = evalResponse.EvaluationId,
                 codeSha256,
-                passedCount = evalResponse.PassedCount,
-                totalCount = evalResponse.TotalCount,
             });
         }
         catch (RoomSyncException ex)
@@ -589,9 +601,7 @@ public sealed partial class CopilotController : ControllerBase
     private async Task<string?> GetCodeAtRevisionAsync(string roomId, string revision, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(revision)) return null;
-        var db = _roomSync.GetDbContext();
-        var roomEvent = await db.RoomEvents.AsNoTracking().FirstOrDefaultAsync(e => e.RoomId == roomId && e.Revision == revision && !string.IsNullOrEmpty(e.Code), cancellationToken);
-        return roomEvent?.Code;
+        return await _roomSync.GetCodeAtRevisionAsync(roomId, revision, cancellationToken);
     }
 
     private static List<EditHunk>? DeserializeHunks(string json)

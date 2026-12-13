@@ -1202,7 +1202,19 @@ public sealed class RoomSyncService
         }
     }
 
-    public CoreDbContext GetDbContext() => _db;
+    public async Task<string?> GetCodeAtRevisionAsync(string roomId, string revision, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrEmpty(revision))
+        {
+            return null;
+        }
+
+        var roomEvent = await _db.RoomEvents
+            .AsNoTracking()
+            .FirstOrDefaultAsync(e => e.RoomId == roomId && e.Revision == revision && !string.IsNullOrEmpty(e.Code), cancellationToken);
+
+        return roomEvent?.Code;
+    }
 
     public async Task<List<RoomTestEntity>> GetAllTestsForVerificationAsync(string roomId, CancellationToken cancellationToken)
     {
