@@ -523,7 +523,7 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         {
             await _db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation } pgEx)
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException pgEx)
         {
             if (string.Equals(pgEx.ConstraintName, "ai_runs_idempotency_idx", StringComparison.Ordinal))
             {
@@ -532,6 +532,11 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
                 {
                     return new StartAiRunResponse { AiRunId = race.AiRunId.ToString(), Status = race.Status };
                 }
+            }
+
+            if (string.Equals(pgEx.ConstraintName, "ai_runs_one_active_per_room_idx", StringComparison.Ordinal))
+            {
+                throw new RpcException(new Status(StatusCode.ResourceExhausted, "A run is already in progress for this room."));
             }
 
             throw new RpcException(new Status(StatusCode.ResourceExhausted, "A run is already in progress for this room."));
