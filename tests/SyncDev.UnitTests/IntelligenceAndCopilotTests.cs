@@ -1020,7 +1020,7 @@ public sealed class IntelligenceAndCopilotTests
     }
 
     [Fact]
-    public async Task StartRunIdempotencyDifferentRevisionCreatesNewRun()
+    public async Task StartRunIdempotencyDifferentRevisionCreatesNewRunAfterPreviousCompletes()
     {
         await using var db = CreateInMemoryDb();
         var grpc = CreateGrpcService(db);
@@ -1039,6 +1039,12 @@ public sealed class IntelligenceAndCopilotTests
         };
 
         var response1 = await grpc.StartRun(baseRequest, callContext);
+
+        // Complete the first run before starting a new one with different revision
+        var run1 = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(response1.AiRunId));
+        run1.Status = "completed";
+        run1.CompletedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
 
         baseRequest.Revision = "rev-2";
         var response2 = await grpc.StartRun(baseRequest, callContext);
@@ -1294,6 +1300,583 @@ public sealed class IntelligenceAndCopilotTests
         Assert.Contains("already completed", cancelResponse.Message);
         var runAfter = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(startResponse.AiRunId));
         Assert.Equal("completed", runAfter.Status);
+    }
+
+    // --- Phase 7 Fixes Tests (a): Intelligence StartRun max one active run per room ---
+
+    [Fact]
+    public async Task StartRunRejectsNewRunWhenRoomHasActiveQueuedRun()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var request1 = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"first\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var response1 = await grpc.StartRun(request1, callContext);
+        Assert.Equal("queued", response1.Status);
+
+        var request2 = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"second\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var ex = await Assert.ThrowsAsync<RpcException>(() => grpc.StartRun(request2, callContext));
+        Assert.Equal(StatusCode.ResourceExhausted, ex.StatusCode);
+        Assert.Contains("already in progress", ex.Status.Detail);
+
+        var runCount = await db.AiRuns.CountAsync();
+        Assert.Equal(1, runCount);
+    }
+
+    [Fact]
+    public async Task StartRunRejectsNewRunWhenRoomHasActiveRunningRun()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var request1 = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"first\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var response1 = await grpc.StartRun(request1, callContext);
+        var run = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(response1.AiRunId));
+        run.Status = "running";
+        await db.SaveChangesAsync();
+
+        var request2 = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"second\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var ex = await Assert.ThrowsAsync<RpcException>(() => grpc.StartRun(request2, callContext));
+        Assert.Equal(StatusCode.ResourceExhausted, ex.StatusCode);
+        Assert.Contains("already in progress", ex.Status.Detail);
+    }
+
+    [Fact]
+    public async Task StartRunAllowsNewRunAfterPreviousRunCompleted()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var request1 = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"first\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var response1 = await grpc.StartRun(request1, callContext);
+        var run = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(response1.AiRunId));
+        run.Status = "completed";
+        run.CompletedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+
+        var request2 = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"second\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var response2 = await grpc.StartRun(request2, callContext);
+        Assert.Equal("queued", response2.Status);
+        Assert.NotEqual(response1.AiRunId, response2.AiRunId);
+
+        var runCount = await db.AiRuns.CountAsync();
+        Assert.Equal(2, runCount);
+    }
+
+    [Fact]
+    public async Task StartRunAllowsNewRunAfterPreviousRunFailed()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var request1 = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"first\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var response1 = await grpc.StartRun(request1, callContext);
+        var run = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(response1.AiRunId));
+        run.Status = "failed";
+        run.CompletedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+
+        var request2 = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"second\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var response2 = await grpc.StartRun(request2, callContext);
+        Assert.Equal("queued", response2.Status);
+    }
+
+    [Fact]
+    public async Task StartRunAllowsNewRunAfterPreviousRunCancelled()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var request1 = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"first\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var response1 = await grpc.StartRun(request1, callContext);
+        var run = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(response1.AiRunId));
+        run.Status = "cancelled";
+        run.CompletedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+
+        var request2 = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"second\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var response2 = await grpc.StartRun(request2, callContext);
+        Assert.Equal("queued", response2.Status);
+    }
+
+    // --- Phase 7 Fixes Tests (c): CopilotController workflow authorization ---
+
+    [Fact]
+    public async Task StartAgentRunUnknownWorkflowReturns400()
+    {
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory();
+        using var client = factory.CreateClient();
+
+        const string roomId = "workflow-test-room";
+        const string hostClientId = "host-wf-1";
+        const string hostToken = "host-wf-secret-1";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "wf-host-key",
+            mode = "debugging",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "print('hello')",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var runResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/runs", new
+        {
+            clientId = hostClientId,
+            clientToken = hostToken,
+            workflow = "invalid-workflow",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, runResp.StatusCode);
+        using var doc = JsonDocument.Parse(await runResp.Content.ReadAsStringAsync());
+        Assert.Contains("Invalid workflow", doc.RootElement.GetProperty("message").GetString() ?? "");
+    }
+
+    [Fact]
+    public async Task StartAgentRunHintsOnlyPolicyNonHostCannotRunTutor()
+    {
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory();
+        using var client = factory.CreateClient();
+
+        const string roomId = "hints-tutor-room";
+        const string hostClientId = "host-ht-1";
+        const string hostToken = "host-ht-secret-1";
+        const string participantClientId = "part-ht-1";
+        const string participantToken = "part-ht-secret-1";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "ht-host-key",
+            mode = "interview",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var joinPartResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "join",
+            roomId,
+            username = "Participant",
+            clientId = participantClientId,
+            clientToken = participantToken,
+        });
+        Assert.Equal(HttpStatusCode.OK, joinPartResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "def solve(): pass",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var runResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/runs", new
+        {
+            clientId = participantClientId,
+            clientToken = participantToken,
+            workflow = "tutor",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, runResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task StartAgentRunHintsOnlyPolicyHostCanRunTutor()
+    {
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory();
+        using var client = factory.CreateClient();
+
+        const string roomId = "hints-tutor-host-room";
+        const string hostClientId = "host-hth-1";
+        const string hostToken = "host-hth-secret-1";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "hth-host-key",
+            mode = "interview",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "def solve(): pass",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var runResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/runs", new
+        {
+            clientId = hostClientId,
+            clientToken = hostToken,
+            workflow = "tutor",
+        });
+        Assert.NotEqual(HttpStatusCode.Forbidden, runResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task StartAgentRunCopilotPolicyParticipantCanRunTutor()
+    {
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory();
+        using var client = factory.CreateClient();
+
+        const string roomId = "copilot-tutor-room";
+        const string hostClientId = "host-ct-1";
+        const string hostToken = "host-ct-secret-1";
+        const string participantClientId = "part-ct-1";
+        const string participantToken = "part-ct-secret-1";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "ct-host-key",
+            mode = "training",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var joinPartResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "join",
+            roomId,
+            username = "Participant",
+            clientId = participantClientId,
+            clientToken = participantToken,
+        });
+        Assert.Equal(HttpStatusCode.OK, joinPartResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "def solve(): pass",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var runResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/runs", new
+        {
+            clientId = participantClientId,
+            clientToken = participantToken,
+            workflow = "tutor",
+        });
+        Assert.NotEqual(HttpStatusCode.Forbidden, runResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task StartAgentRunEvidencePanelOnlyHostAllowed()
+    {
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory();
+        using var client = factory.CreateClient();
+
+        const string roomId = "evidence-panel-room";
+        const string hostClientId = "host-ep-1";
+        const string hostToken = "host-ep-secret-1";
+        const string participantClientId = "part-ep-1";
+        const string participantToken = "part-ep-secret-1";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "ep-host-key",
+            mode = "debugging",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var joinPartResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "join",
+            roomId,
+            username = "Participant",
+            clientId = participantClientId,
+            clientToken = participantToken,
+        });
+        Assert.Equal(HttpStatusCode.OK, joinPartResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "print('test')",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var runResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/runs", new
+        {
+            clientId = participantClientId,
+            clientToken = participantToken,
+            workflow = "evidence-panel",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, runResp.StatusCode);
+
+        var hostRunResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/runs", new
+        {
+            clientId = hostClientId,
+            clientToken = hostToken,
+            workflow = "evidence-panel",
+        });
+        Assert.NotEqual(HttpStatusCode.Forbidden, hostRunResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task StartAgentRunVerificationSummaryExcludesHiddenTests()
+    {
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory()
+            .WithWebHostBuilder(b => b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IntelligenceGrpc.IntelligenceGrpcClient>();
+                services.AddSingleton<IntelligenceGrpc.IntelligenceGrpcClient>(new VerificationSummaryTestIntelligenceClient());
+            }));
+        using var client = factory.CreateClient();
+
+        const string roomId = "verify-summary-room";
+        const string hostClientId = "host-vs-1";
+        const string hostToken = "host-vs-secret-1";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "vs-host-key",
+            mode = "debugging",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "def add(a, b): return a + b",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var test1Resp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "test-upsert",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            test = new { id = "test-1", label = "Visible 1", stdin = "1 2", expectedOutput = "3", hidden = false },
+        });
+        Assert.Equal(HttpStatusCode.OK, test1Resp.StatusCode);
+
+        var test2Resp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "test-upsert",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            test = new { id = "test-2", label = "Visible 2", stdin = "2 3", expectedOutput = "5", hidden = false },
+        });
+        Assert.Equal(HttpStatusCode.OK, test2Resp.StatusCode);
+
+        var test3Resp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "test-upsert",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            test = new { id = "test-3", label = "Hidden", stdin = "3 4", expectedOutput = "7", hidden = true },
+        });
+        Assert.Equal(HttpStatusCode.OK, test3Resp.StatusCode);
+
+        var runResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/runs", new
+        {
+            clientId = hostClientId,
+            clientToken = hostToken,
+            workflow = "copilot-agent",
+        });
+        Assert.Equal(HttpStatusCode.Accepted, runResp.StatusCode);
+
+        Assert.Contains("2 room test case(s)", VerificationSummaryTestIntelligenceClient.LastInputJson ?? "");
+        Assert.DoesNotContain("3 room test case(s)", VerificationSummaryTestIntelligenceClient.LastInputJson ?? "");
+    }
+
+    private sealed class VerificationSummaryTestIntelligenceClient : IntelligenceGrpc.IntelligenceGrpcClient
+    {
+        public static string? LastInputJson { get; private set; }
+
+        public override AsyncUnaryCall<StartAiRunResponse> StartRunAsync(
+            StartAiRunRequest request,
+            CallOptions options)
+        {
+            LastInputJson = request.InputJson;
+            var response = new StartAiRunResponse
+            {
+                AiRunId = Guid.NewGuid().ToString(),
+                Status = "queued"
+            };
+            return new AsyncUnaryCall<StartAiRunResponse>(
+                Task.FromResult(response),
+                Task.FromResult(new Metadata()),
+                () => Status.DefaultSuccess,
+                () => [],
+                () => { });
+        }
+
+        public override AsyncUnaryCall<ThreadMessagesResponse> ListThreadMessagesAsync(
+            ThreadQueryRequest request,
+            CallOptions options)
+        {
+            var resp = new ThreadMessagesResponse();
+            return new AsyncUnaryCall<ThreadMessagesResponse>(
+                Task.FromResult(resp),
+                Task.FromResult(new Metadata()),
+                () => Status.DefaultSuccess,
+                () => [],
+                () => { });
+        }
     }
 
     private sealed class TestServerCallContext : ServerCallContext

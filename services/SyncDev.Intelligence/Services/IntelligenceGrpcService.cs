@@ -485,6 +485,14 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
             return new StartAiRunResponse { AiRunId = existing.AiRunId.ToString(), Status = existing.Status };
         }
 
+        // Enforce max ONE active (queued/running) run per room with a different idempotency key
+        var activeRun = await _db.AiRuns
+            .FirstOrDefaultAsync(r => r.RoomId == request.RoomId && (r.Status == "queued" || r.Status == "running"), ct);
+        if (activeRun is not null)
+        {
+            throw new RpcException(new Status(StatusCode.ResourceExhausted, "A run is already in progress for this room."));
+        }
+
         // Create new run
         var runId = Guid.NewGuid();
         var now = _timeProvider.GetUtcNow();
