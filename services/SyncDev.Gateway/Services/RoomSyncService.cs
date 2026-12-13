@@ -81,7 +81,8 @@ public sealed class RoomSyncService
         IReadOnlyList<EditHunk> hunks,
         string? summary,
         string correlationId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? expectedCodeSha256 = null)
     {
         var (room, client) = await AuthenticateRoomMemberAsync(roomId, clientId, clientToken, cancellationToken);
         if (!CanClientEdit(client.Role, room.EditPolicy))
@@ -106,6 +107,18 @@ public sealed class RoomSyncService
         if (applyResult.UpdatedCode.Length > SessionLimits.CodeMaxLength)
         {
             throw new RoomSyncException(StatusCodes.Status400BadRequest, "Patched code exceeds maximum allowed length.");
+        }
+
+        // If expected hash provided, validate BEFORE saving
+        if (!string.IsNullOrEmpty(expectedCodeSha256))
+        {
+            var actualSha256 = ComputeSha256(applyResult.UpdatedCode);
+            if (!string.Equals(actualSha256, expectedCodeSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new RoomSyncException(
+                    StatusCodes.Status409Conflict,
+                    "Room code has changed since verification; proposal is stale.");
+            }
         }
 
         var now = _timeProvider.GetUtcNow();
@@ -136,6 +149,13 @@ public sealed class RoomSyncService
         await _db.SaveChangesAsync(cancellationToken);
         var state = await BuildRoomStateAsync(roomId, client, cancellationToken);
         return (state, applyResult.AnchoredStartLine);
+    }
+
+    public static string ComputeSha256(string input)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(input);
+        var hash = System.Security.Cryptography.SHA256.HashData(bytes);
+        return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
     public async Task<object> ExecuteActionAsync(
