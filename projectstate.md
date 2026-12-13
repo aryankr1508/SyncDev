@@ -6,7 +6,7 @@
 
 ## 1. Status
 
-- **Current Phase:** Phase 6 — Knowledge Service (RAG) (**COMPLETE**)
+- **Current Phase:** Phase 7 — Agent Orchestration & Workflows (**COMPLETE**)
 - **Active Branch:** `Aryan/dotnet10-platform`
 - **Production Stack:** Unified .NET 10 platform (`SyncDev.Gateway` serving Vite React SPA, OIDC/Cookie accounts, Multi-tenant Workspaces + Problem Library, SignalR `/hubs/room`, REST + Razor Shareable Reports, Copilot & Model Hub APIs; `SyncDev.Intelligence` gRPC + Model Hub + `Microsoft.Extensions.AI` router; `SyncDev.Execution` gRPC + Piston; `SyncDev.Integrations` / `Knowledge`).
 - **Canonical Plan:** [plan.md](plan.md) (SyncDev v3 — .NET 10 Microservices + Kafka/Redpanda + gRPC + SignalR + AI/RAG/MCP; §11 SaaS/Embedded/Self-Hosted architecture)
@@ -22,18 +22,23 @@
   - **Chunking, Embeddings & Hybrid RRF:** `DocumentChunker` (heading-aware markdown + symbol-aware code + binary/extension/512KB checks), `OllamaKnowledgeEmbeddingService` (`nomic-embed-text` 768-d with deterministic trigram fallback), and `HybridSearchService` enforcing SQL-level `workspace_id`/`scope`/`visibility`/`room_id` filtering **before** pgvector + FTS Reciprocal Rank Fusion (`MinCosineSimilarity >= 0.25` cutoff).
   - **Gateway & Copilot `@docs` Grounding:** `KnowledgeController` (`/api/workspaces/{workspaceId}/knowledge`, multipart `.md`/code upload in-memory never touching disk/wwwroot, `index-problems` explicitly excluding `ProblemTests`/hidden tests, delete), `CopilotController` `@docs` search + citation forwarding, and `IntelligenceGrpcService` returning explicit `"Not found in knowledge base"` when `@docs` yields zero matching hits.
   - **Frontend UI (`src/`):** `WorkspaceHubBar.js` Knowledge Base tab (upload/add docs, index workspace problems, live hybrid search preview, delete) and `CopilotDrawer.js` `@docs` chip/toggle + grounded `Knowledge citations` badges.
+- **Agent Orchestration & Workflows (Phase 7):**
+  - **Durable Run Engine (`ai.ai_runs` / `ai.ai_run_steps` / `ai.ai_proposals`):** `AddProposalVerificationFields`, `AddAiRunIdempotencyAndProps`, and `AddAiRunLeaseAndRecovery` migrations; `AiRunWorker` (`FOR UPDATE SKIP LOCKED` atomic claim inside EF execution strategy, 30s leases with 10s scoped renewal, cancellation polling, bounded `MaxResumeAttempts = 2` lease recovery).
+  - **Workflows (`IAiRunWorkflow` in `AgentWorkflows.cs`):** `CopilotAgentWorkflow` (`copilot-agent`), `FixVerifyWorkflow` (`fix-verify`), `EvidencePanelWorkflow` (`evidence-panel`, 3-analyst concurrent fan-out across isolated scopes + scorecard draft requiring human sign-off), `InterviewerCopilotWorkflow` (`interviewer-copilot`, host-only), `ReplayChaptersWorkflow` (`replay-chapters`), `TutorWorkflow` (`tutor`), and `IncidentWriterWorkflow` (`incident-writer`).
+  - **Server-Verified Proposal Gate:** `CopilotController.VerifyProposal` anchors hunks against `BaseRevision` (falling back to `room.Code` for un-edited rooms), hashes patched code (`SHA-256`), executes all room tests via `ExecutionGrpc`, and records `CompleteVerification` (`code_sha256` + `evaluation_id`). `CopilotController.Apply` + `RoomSyncService.ApplyAiPatchAsync` enforce `code_sha256` match before persisting.
+  - **Frontend Agent UX:** `CopilotDrawer.js` (`Ask | Edit | Agent` tabs, live run status/cancel, automatic `verifyAiProposal` + `[Accept]`), `SessionLabPanel.js` (`AI Chapters` jump chips in Timeline + `AI Evidence Panel` scorecard drafter in Report).
 
 ---
 
 ## 3. File Map
 
 - **Shared Primitives & Contracts:** `shared/SyncDev.Domain.Primitives/` (`SessionLimits`, `RoomEnums`, `RoomPolicies`, `SecretHasher`, `WorkspacePlans`, `SnippetAnchor`), `shared/SyncDev.Contracts/Protos/` (`execution.proto`, `intelligence.proto`, `knowledge.proto`)
-- **Intelligence Service (`services/SyncDev.Intelligence/`):** `Program.cs`, `Data/IntelligenceDbContext.cs` (`InitialIntelligenceSchema`, `IntelligencePostgresInboxStore`, `Data/Entities/*`), `Security/` (`ApiKeyProtector`, `SsrfUrlGuard`), `Services/` (`PromptCatalog`, `ModelProviderAdapter`, `ModelRouterService`, `IntelligenceGrpcService`), `Prompts/*.md`
+- **Intelligence Service (`services/SyncDev.Intelligence/`):** `Program.cs`, `Data/IntelligenceDbContext.cs` (`InitialIntelligenceSchema`, `AddIntelligenceDataProtectionKeys`, `AddProposalVerificationFields`, `AddAiRunIdempotencyAndProps`, `AddAiRunLeaseAndRecovery`, `IntelligencePostgresInboxStore`, `Data/Entities/*`), `Security/` (`ApiKeyProtector`, `SsrfUrlGuard`), `Services/` (`PromptCatalog`, `ModelProviderAdapter`, `ModelRouterService`, `IntelligenceGrpcService`, `AiRunWorker`, `IAiRunWorkflow`, `AgentWorkflows`), `Prompts/*.md`
 - **Knowledge Service (`services/SyncDev.Knowledge/`):** `Program.cs`, `Data/` (`KnowledgeDbContext`, `InitialKnowledgeSchema` + HNSW/GIN indexes, `KnowledgeDbContextFactory`, `KnowledgePostgresInboxStore`, `Entities/KnowledgeEntities.cs`), `Consumers/RoomEventIngestionConsumer.cs`, `Services/` (`DocumentChunker`, `EmbeddingService`, `HybridSearchService`, `KnowledgeGrpcService`)
 - **Gateway (`services/SyncDev.Gateway/`):** `Program.cs`, `appsettings.json`, `Services/RoomSyncService.cs`, `Controllers/` (`CopilotController`, `ModelHubController`, `KnowledgeController` + Phase 1–4 controllers)
 - **Frontend UI (`src/`):** `src/components/CopilotDrawer.js` (+ `.test.js`), `src/components/WorkspaceHubBar.js`, `src/components/WorkspaceHeader.js`, `src/components/OutputPanel.js`, `src/Pages/EditorPage.js`, `src/utils/productApi.js`, `src/utils/signalrRoomTransport.js`
 - **AppHost & Tooling (`SyncDev.AppHost/`, root):** `SyncDev.AppHost.csproj` (`UserSecretsId`, VS MSBuild `DcpDir`/`AspireDashboardDir` fallback), `Program.cs` (`syncdev-piston:/piston/packages`, `full`/`lite` profiles), `appsettings.json`, `vite.config.js` (Chokidar v4 RegExp `watch.ignored` for `.vs`/`bin`/`obj`)
-- **Tests:** `src/**/*.test.js` (18 Vitest files, 67 tests); `tests/SyncDev.UnitTests/` (56 tests incl. `KnowledgeRagTests`, `SecurityHardeningRegressionTests`, `IntelligenceAndCopilotTests`); `tests/SyncDev.IntegrationTests/` (6 Testcontainers Postgres + Redpanda tests incl. `KnowledgePostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`, `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`).
+- **Tests:** `src/**/*.test.js` (18 Vitest files, 68 tests); `tests/SyncDev.UnitTests/` (74 tests incl. `AgentWorkflowsTests`, `KnowledgeRagTests`, `SecurityHardeningRegressionTests`, `IntelligenceAndCopilotTests`); `tests/SyncDev.IntegrationTests/` (6 Testcontainers Postgres + Redpanda tests incl. `KnowledgePostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`, `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`).
 
 ---
 
@@ -51,13 +56,15 @@
 | **ADR-028** | Server-verified-only evaluations (public `"test-run"` rejected `403`, 30s evaluation deadline, hidden rows redacted), server-stored `GetProposal` hunks, OIDC `(provider, subject)` + `email_verified` linking, config-only `AllowlistedLocalHosts`, and SSRF `ConnectCallback` | Client-supplied `test-run` counts, client-supplied apply hunks, email-only OIDC matching, auto-redirect DNS-rebindable `HttpClient` | Preserves tamper-evident report integrity, prevents account/proposal spoofing, and blocks DNS-rebinding & 302 metadata SSRF | `RoomSyncService.cs`, `ReplayController.cs`, `CopilotController.cs`, `WorkspaceContextService.cs`, `SsrfUrlGuard.cs` |
 | **ADR-029** | `SyncDev.Knowledge` stores chunked docs + `vector(768)` HNSW cosine & `tsvector` GIN indexes in isolated `knowledge` schema, enforcing SQL-level `workspace_id`/`scope`/`visibility`/`room_id` filtering + cosine `>= 0.25` cutoff before RRF ranking | Client-filtered vector results, on-disk `wwwroot` file uploads, or ungrounded Copilot `@docs` guesses | Guarantees zero cross-tenant or host-only leaks during search ranking, keeps uploaded text in DB only, and prevents fabricated `@docs` answers | `HybridSearchService.cs`, `KnowledgeController.cs`, `InitialKnowledgeSchema.cs` |
 | **ADR-030** | Pin AppHost `<UserSecretsId>`, mount `syncdev-piston` at `/piston/packages`, add conditional `DcpDir`/`AspireDashboardDir` bundle fallback for VS MSBuild (`net472`), and use RegExp `watch.ignored` in Vite 6 | Ephemeral random Postgres passwords per run, unmounted `/piston`, glob ignore strings in Chokidar v4 | Prevents `28P01` Postgres volume password mismatch across runs, fixes Piston `/piston` startup, enables VS `F5` alongside `dotnet build`, and avoids `.vs` `EBUSY` watch crashes | `SyncDev.AppHost.csproj`, `SyncDev.AppHost/Program.cs`, `vite.config.js` |
+| **ADR-031** | Durable `ai_runs` queue (`AiRunWorker`) with `FOR UPDATE SKIP LOCKED` + lease renewal/recovery in separate DI scopes + Gateway `VerifyProposal` (`code_sha256` + `evaluation_id`) | In-process `Task.Run` background tasks or letting Intelligence read hidden tests directly | Survives worker crashes cleanly without duplicate claims/EF concurrency bugs and keeps hidden tests & verification authoritative inside Gateway → Execution | `AiRunWorker.cs`, `AgentWorkflows.cs`, `CopilotController.cs`, `RoomSyncService.cs` |
 
 ---
 
 ## 5. Active Contracts & Limits
 
 - **Gateway AI, Knowledge & Model Hub REST:**
-  - `GET /api/rooms/{roomId}/copilot/messages`, `POST /api/rooms/{roomId}/copilot/chat` (supports `useDocs` / `@docs`), `POST /api/rooms/{roomId}/copilot/assist`, `POST /api/rooms/{roomId}/copilot/apply`
+  - `GET /api/rooms/{roomId}/copilot/messages`, `POST /api/rooms/{roomId}/copilot/chat` (supports `useDocs` / `@docs`), `POST /api/rooms/{roomId}/copilot/assist`, `POST /api/rooms/{roomId}/copilot/verify`, `POST /api/rooms/{roomId}/copilot/apply`
+  - `POST /api/rooms/{roomId}/copilot/runs`, `GET /api/rooms/{roomId}/copilot/runs/{runId}`, `POST /api/rooms/{roomId}/copilot/runs/{runId}/cancel`
   - `GET /api/workspaces/{workspaceId}/ai`, `POST/DELETE /api/workspaces/{workspaceId}/ai/providers`, `POST /api/workspaces/{workspaceId}/ai/providers/test`, `PUT /api/workspaces/{workspaceId}/ai/routes`, `PUT /api/workspaces/{workspaceId}/ai/budget`
   - `GET /api/workspaces/{workspaceId}/knowledge`, `POST /api/workspaces/{workspaceId}/knowledge`, `POST /api/workspaces/{workspaceId}/knowledge/upload`, `POST /api/workspaces/{workspaceId}/knowledge/search`, `POST /api/workspaces/{workspaceId}/knowledge/index-problems`, `DELETE /api/workspaces/{workspaceId}/knowledge/{documentId}`
 - **SignalR:** `copilot-update` (shared room thread events incl. citations), `code-change` (`origin: "+ai-apply"`), `session-state`
@@ -78,9 +85,9 @@
 
 ## 7. Verification & Caveats
 
-- **`npm run verify` (`vitest run && vite build`):** **PASS** (`18 test files, 67 passed`; 500 modules built into `services/SyncDev.Gateway/wwwroot`).
+- **`npm run verify` (`vitest run && vite build`):** **PASS** (`18 test files, 68 passed`; 500 modules built into `services/SyncDev.Gateway/wwwroot`).
 - **`dotnet build SyncDev.slnx --no-restore -c Release --disable-build-servers`:** **PASS** (12 projects, 0 Warnings, 0 Errors).
-- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"`:** **PASS** (`56 passed, 0 failed, 0 skipped` incl. `KnowledgeRagTests`, `SecurityHardeningRegressionTests`).
+- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"`:** **PASS** (`74 passed, 0 failed, 0 skipped` incl. `AgentWorkflowsTests`, `KnowledgeRagTests`, `SecurityHardeningRegressionTests`).
 - **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category=Integration"`:** **PASS** (`6 passed, 0 failed, 0 skipped` incl. `KnowledgePostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`, `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`).
 - **`docker compose -f deploy/compose.yaml config --quiet`:** **PASS**.
 - **Live Aspire `full` stack verification:** Visual Studio `F5` run of `SyncDev.AppHost` with WSL2 cgroup v2 + `ollama/ollama:0.6.8` confirmed all 10 Aspire resources (`postgres`/`syncdev`, `redpanda`, `ollama`, `piston`, and all 5 `syncdev-*` .NET services) online simultaneously (`syncdev-gateway` serving on `https://localhost:64707`). *(Note: Piston language runtimes inside `piston_packages` and Ollama model weights in `syncdev-ollama` are pulled separately as needed.)*
@@ -90,6 +97,9 @@
 ---
 
 ## 8. Next Step
+
+Begin **Phase 8 — MCP + Integrations Service**:
+- `/mcp` server with scoped, hashed PATs (`get_room_state`, `get_problem`, `list_checkpoints`, `run_code`, `run_visible_tests`, `propose_edit`, `create_checkpoint`, `search_knowledge`) + workspace MCP client allowlist + signed webhooks / `SyncDev.Integrations` workflows.
 
 **Open follow-ups (execution):** (a) idempotent Piston runtime bootstrap on startup (AppHost + compose) instead of manual `POST /api/v2/packages`; (b) install the remaining runtimes (Go, Rust, PHP, Ruby, Kotlin, SQLite) and verify every language in `PistonExecutionRunner.LanguageSpecs`; (c) Piston's `dotnet` is 5.0 (newer C# features will not compile); (d) Gateway `ExecuteController` maps every gRPC failure to the same 503 message, which hides root causes.
 

@@ -236,3 +236,43 @@ export const deleteKnowledgeDoc = async (workspaceId, documentId) => {
         await parseJson(res);
     }
 };
+
+export const startAgentRun = async (roomId, payload) =>
+    parseJson(
+        await fetch(`/api/rooms/${encodeURIComponent(roomId)}/copilot/runs`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const getAgentRun = async (roomId, runId, { clientId, clientToken }) => {
+    const params = new URLSearchParams({ clientId, clientToken });
+    return parseJson(
+        await fetch(
+            `/api/rooms/${encodeURIComponent(roomId)}/copilot/runs/${encodeURIComponent(runId)}?${params}`,
+            { credentials: 'same-origin' }
+        )
+    );
+};
+
+export const cancelAgentRun = async (roomId, runId, payload) =>
+    parseJson(
+        await fetch(`/api/rooms/${encodeURIComponent(roomId)}/copilot/runs/${encodeURIComponent(runId)}/cancel`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const verifyAiProposal = async (roomId, payload) =>
+    parseJson(
+        await fetch(`/api/rooms/${encodeURIComponent(roomId)}/copilot/verify`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );

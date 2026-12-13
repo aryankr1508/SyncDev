@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Grpc.Core;
 using Grpc.AspNetCore.Server;
@@ -22,6 +23,7 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
     private readonly ApiKeyProtector _protector;
     private readonly SsrfUrlGuard _ssrfGuard;
     private readonly TimeProvider _timeProvider;
+    private readonly ILogger<IntelligenceGrpcService> _logger;
 
     public IntelligenceGrpcService(
         IntelligenceDbContext db,
@@ -29,7 +31,8 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         IProviderAdapter adapter,
         ApiKeyProtector protector,
         SsrfUrlGuard ssrfGuard,
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        ILogger<IntelligenceGrpcService> logger)
     {
         _db = db;
         _router = router;
@@ -37,6 +40,63 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         _protector = protector;
         _ssrfGuard = ssrfGuard;
         _timeProvider = timeProvider;
+        _logger = logger;
+    }
+
+    private static bool TryValidateGatewayServiceToken(HttpContext? httpContext, ILogger logger, out string? error)
+    {
+        error = null;
+        var authHeader = httpContext?.Request.Headers.Authorization.ToString();
+        var bearer = authHeader?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true
+            ? authHeader["Bearer ".Length..].Trim()
+            : null;
+
+        if (string.IsNullOrWhiteSpace(bearer))
+        {
+            error = "Missing service token.";
+            return false;
+        }
+
+        var tokens = httpContext?.RequestServices.GetRequiredService<SyncDev.ServiceDefaults.ServiceTokenService>();
+        if (tokens is null || !tokens.TryValidateToken(bearer, "syncdev-intelligence", out error))
+        {
+            error ??= "Invalid service token.";
+            return false;
+        }
+
+        // Check subject claim is "gateway"
+        var parts = bearer.Split('.');
+        if (parts.Length != 3)
+        {
+            error = "Malformed service token.";
+            return false;
+        }
+        try
+        {
+            var payloadBytes = Microsoft.AspNetCore.WebUtilities.Base64UrlTextEncoder.Decode(parts[1]);
+            using var doc = JsonDocument.Parse(payloadBytes);
+            var sub = doc.RootElement.TryGetProperty("sub", out var s) ? s.GetString() : null;
+            if (!string.Equals(sub, "gateway", StringComparison.Ordinal))
+            {
+                error = "Service token subject must be 'gateway'.";
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or JsonException)
+        {
+            error = "Unreadable token payload.";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string ComputeIdempotencyKey(string roomId, string workflow, string revision, string callerClientId, string inputJson)
+    {
+        var raw = $"{roomId}|{workflow}|{revision}|{callerClientId}|{inputJson}";
+        var bytes = System.Text.Encoding.UTF8.GetBytes(raw);
+        var hash = SHA256.HashData(bytes);
+        return Convert.ToHexString(hash).ToLowerInvariant();
     }
 
     public override async Task Chat(
@@ -380,8 +440,204 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         }
     }
 
-    public override Task<StartAiRunResponse> StartRun(StartAiRunRequest request, ServerCallContext context) =>
-        throw new RpcException(new Status(StatusCode.Unimplemented, "Agent workflows will be implemented in Phase 7."));
+    public override async Task<StartAiRunResponse> StartRun(StartAiRunRequest request, ServerCallContext context)
+    {
+        var ct = context.CancellationToken;
+
+        // Authorization: only Gateway service JWT (sub=gateway, aud=syncdev-intelligence) can call this
+        var httpContext = context.GetHttpContext();
+        if (!TryValidateGatewayServiceToken(httpContext, _logger, out var authError))
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, authError ?? "Unauthenticated."));
+        }
+
+        // Validate workflow
+        var validWorkflows = new[]
+        {
+            "copilot-agent",
+            "fix-verify",
+            "evidence-panel",
+            "interviewer-copilot",
+            "replay-chapters",
+            "tutor",
+            "incident-writer",
+        };
+        var workflow = request.Workflow?.ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(workflow) || !validWorkflows.Contains(workflow))
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, $"Invalid workflow: {request.Workflow}. Valid: copilot-agent, fix-verify"));
+        }
+
+        // Require WorkspaceId
+        if (string.IsNullOrWhiteSpace(request.WorkspaceId))
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "WorkspaceId is required."));
+        }
+
+        // Generate idempotency key with revision
+        var keyHash = ComputeIdempotencyKey(request.RoomId, workflow, request.Revision ?? "", request.CallerClientId ?? "", request.InputJson ?? "{}");
+
+        // Check for existing run with same idempotency key
+        var existing = await _db.AiRuns
+            .FirstOrDefaultAsync(r => r.IdempotencyKey == keyHash, ct);
+        if (existing is not null)
+        {
+            return new StartAiRunResponse { AiRunId = existing.AiRunId.ToString(), Status = existing.Status };
+        }
+
+        // Create new run
+        var runId = Guid.NewGuid();
+        var now = _timeProvider.GetUtcNow();
+        var run = new AiRunEntity
+        {
+            AiRunId = runId,
+            RoomId = request.RoomId,
+            WorkspaceId = request.WorkspaceId,
+            Workflow = workflow,
+            CallerRole = request.CallerRole,
+            CallerClientId = request.CallerClientId ?? "",
+            Status = "queued",
+            InputJson = request.InputJson ?? "{}",
+            ModelUsed = "",
+            PromptVersion = "",
+            PromptTokens = 0,
+            CompletionTokens = 0,
+            CreatedAt = now,
+            IdempotencyKey = keyHash,
+            ResumeAttempts = 0,
+            PropertiesJson = "{}"
+        };
+
+        _db.AiRuns.Add(run);
+        await _db.SaveChangesAsync(ct);
+
+        return new StartAiRunResponse { AiRunId = runId.ToString(), Status = "queued" };
+    }
+
+    public override async Task<OperationAck> CancelRun(CancelAiRunRequest request, ServerCallContext context)
+    {
+        var ct = context.CancellationToken;
+
+        // Authorization: only Gateway service JWT (sub=gateway, aud=syncdev-intelligence) can call this
+        var httpContext = context.GetHttpContext();
+        if (!TryValidateGatewayServiceToken(httpContext, _logger, out var authError))
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, authError ?? "Unauthenticated."));
+        }
+
+        if (!Guid.TryParse(request.AiRunId, out var runId))
+        {
+            return new OperationAck { Ok = false, Message = "Invalid run ID." };
+        }
+
+        var run = await _db.AiRuns
+            .FirstOrDefaultAsync(r => r.AiRunId == runId && r.RoomId == request.RoomId, ct);
+        if (run is null)
+        {
+            return new OperationAck { Ok = false, Message = "Run not found." };
+        }
+
+        // Check authorization: caller must be owner or host
+        if (!string.Equals(run.CallerClientId, request.CallerClientId, StringComparison.Ordinal)
+            && !string.Equals(request.CallerRole, "host", StringComparison.OrdinalIgnoreCase))
+        {
+            return new OperationAck { Ok = false, Message = "Not authorized to cancel this run." };
+        }
+
+        if (run.Status == "completed" || run.Status == "failed" || run.Status == "cancelled")
+        {
+            return new OperationAck { Ok = false, Message = $"Run is already {run.Status}." };
+        }
+
+        run.Status = "cancelled";
+        run.CompletedAt = _timeProvider.GetUtcNow();
+        await _db.SaveChangesAsync(ct);
+
+        return new OperationAck { Ok = true, Message = "Run cancelled." };
+    }
+
+    public override async Task<AiRunStatusResponse> GetRun(GetAiRunRequest request, ServerCallContext context)
+    {
+        var ct = context.CancellationToken;
+        if (!Guid.TryParse(request.AiRunId, out var runId))
+        {
+            return new AiRunStatusResponse { Found = false };
+        }
+
+        var run = await _db.AiRuns
+            .AsNoTracking()
+            .Include(r => r.Steps)
+            .FirstOrDefaultAsync(r => r.AiRunId == runId && r.RoomId == request.RoomId, ct);
+        if (run is null)
+        {
+            return new AiRunStatusResponse { Found = false };
+        }
+
+        var response = new AiRunStatusResponse
+        {
+            Found = true,
+            AiRunId = run.AiRunId.ToString(),
+            Workflow = run.Workflow,
+            Status = run.Status,
+            ModelUsed = run.ModelUsed,
+            PropertiesJson = run.PropertiesJson ?? "{}",
+        };
+
+        foreach (var step in run.Steps.OrderBy(s => s.StepOrder))
+        {
+            response.Steps.Add(new AiRunStepDto
+            {
+                StepId = step.StepId.ToString(),
+                StepOrder = step.StepOrder,
+                Kind = step.Kind,
+                Summary = step.Summary,
+                PayloadJson = "{}",
+                CreatedAtUtc = step.CreatedAt.ToString("O"),
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(run.PropertiesJson))
+        {
+            try
+            {
+                using var propsDoc = JsonDocument.Parse(run.PropertiesJson);
+                if (propsDoc.RootElement.TryGetProperty("proposalId", out var pidEl)
+                    && pidEl.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(pidEl.GetString()))
+                {
+                    var pid = pidEl.GetString()!;
+                    var prop = await _db.AiProposals
+                        .AsNoTracking()
+                        .FirstOrDefaultAsync(p => p.ProposalId == pid && p.RoomId == request.RoomId, ct);
+                    if (prop is not null)
+                    {
+                        response.ProposalId = prop.ProposalId;
+                        response.ProposalStatus = prop.Status;
+                        response.ProposalVerified = prop.Verified;
+                        response.VerificationSummary = prop.VerificationSummary ?? string.Empty;
+                        response.CodeSha256 = prop.CodeSha256 ?? string.Empty;
+                        response.ProposalJson = JsonSerializer.Serialize(new
+                        {
+                            proposalId = prop.ProposalId,
+                            baseRevision = prop.BaseRevision,
+                            language = prop.Language,
+                            status = prop.Status,
+                            verified = prop.Verified,
+                            verificationSummary = prop.VerificationSummary,
+                            codeSha256 = prop.CodeSha256,
+                            hunks = JsonSerializer.Deserialize<object>(prop.HunksJson, JsonOptions),
+                        }, JsonOptions);
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Ignore malformed PropertiesJson when surfacing run status.
+            }
+        }
+
+        return response;
+    }
 
     public override async Task<ModelHubConfigResponse> ListModelHub(WorkspaceScopeRequest request, ServerCallContext context)
     {
@@ -699,44 +955,11 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
 
     public override async Task<OperationAck> CompleteVerification(CompleteVerificationRequest request, ServerCallContext context)
     {
-        // Authorization: only Gateway service JWT (issuer=syncdev-gateway, sub=gateway) can call this
+        // Authorization: only Gateway service JWT (sub=gateway, aud=syncdev-intelligence) can call this
         var httpContext = context.GetHttpContext();
-        var authHeader = httpContext?.Request.Headers.Authorization.ToString();
-        var bearer = authHeader?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true
-            ? authHeader["Bearer ".Length..].Trim()
-            : null;
-
-        if (string.IsNullOrWhiteSpace(bearer))
+        if (!TryValidateGatewayServiceToken(httpContext, _logger, out var authError))
         {
-            throw new RpcException(new Status(StatusCode.PermissionDenied, "Missing service token."));
-        }
-
-        var tokens = httpContext?.RequestServices.GetRequiredService<SyncDev.ServiceDefaults.ServiceTokenService>();
-        string? error = null;
-        if (tokens is null || !tokens.TryValidateToken(bearer, "syncdev-intelligence", out error))
-        {
-            throw new RpcException(new Status(StatusCode.PermissionDenied, error ?? "Invalid service token."));
-        }
-
-        // Check subject claim is "gateway"
-        var parts = bearer.Split('.');
-        if (parts.Length != 3)
-        {
-            throw new RpcException(new Status(StatusCode.PermissionDenied, "Malformed service token."));
-        }
-        try
-        {
-            var payloadBytes = Microsoft.AspNetCore.WebUtilities.Base64UrlTextEncoder.Decode(parts[1]);
-            using var doc = System.Text.Json.JsonDocument.Parse(payloadBytes);
-            var sub = doc.RootElement.TryGetProperty("sub", out var s) ? s.GetString() : null;
-            if (!string.Equals(sub, "gateway", StringComparison.Ordinal))
-            {
-                throw new RpcException(new Status(StatusCode.PermissionDenied, "Service token subject must be 'gateway'."));
-            }
-        }
-        catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException)
-        {
-            throw new RpcException(new Status(StatusCode.PermissionDenied, "Unreadable token payload."));
+            throw new RpcException(new Status(StatusCode.PermissionDenied, authError ?? "Unauthenticated."));
         }
 
         var proposal = await _db.AiProposals

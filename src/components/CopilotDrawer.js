@@ -3,14 +3,18 @@ import toast from 'react-hot-toast';
 import {
     applyAiProposal,
     assistCode,
+    cancelAgentRun,
     chatCopilot,
+    getAgentRun,
     getAuthState,
     getModelHub,
     listCopilotMessages,
     saveAiBudget,
     saveAiProvider,
     saveAiRoute,
+    startAgentRun,
     testAiProvider,
+    verifyAiProposal,
 } from '../utils/productApi';
 
 const inputClass =
@@ -55,6 +59,7 @@ const CopilotDrawer = ({
     });
     const [testModels, setTestModels] = useState([]);
     const [lastPrePatchCode, setLastPrePatchCode] = useState('');
+    const [activeRun, setActiveRun] = useState(null);
 
     const canEditMode =
         currentRole === 'host' ||
@@ -137,6 +142,64 @@ const CopilotDrawer = ({
         ]);
         setBusy(true);
         try {
+            if (mode === 'agent') {
+                const workflow = latestStderr ? 'fix-verify' : 'copilot-agent';
+                const started = await startAgentRun(roomId, {
+                    clientId,
+                    clientToken,
+                    workflow,
+                    prompt: text,
+                    language,
+                    stderr: latestStderr || '',
+                });
+                let snapshot = { aiRunId: started.aiRunId, workflow, status: started.status, steps: [] };
+                setActiveRun(snapshot);
+
+                for (let attempt = 0; attempt < 25; attempt += 1) {
+                    if (attempt > 0) {
+                        await new Promise((resolve) => setTimeout(resolve, 900));
+                    }
+                    snapshot = await getAgentRun(roomId, started.aiRunId, { clientId, clientToken });
+                    setActiveRun(snapshot);
+                    if (['completed', 'failed', 'cancelled'].includes(snapshot.status)) {
+                        break;
+                    }
+                }
+
+                if (snapshot.status === 'completed' && snapshot.proposalId && snapshot.proposalStatus === 'pending_verification') {
+                    const verified = await verifyAiProposal(roomId, {
+                        clientId,
+                        clientToken,
+                        proposalId: snapshot.proposalId,
+                    });
+                    snapshot = await getAgentRun(roomId, started.aiRunId, { clientId, clientToken });
+                    setActiveRun(snapshot);
+                    if (!verified.verified) {
+                        toast.error('Agent patch did not pass verification tests');
+                    }
+                }
+
+                setMessages((cur) => [
+                    ...cur,
+                    {
+                        messageId: `ag-${Date.now()}`,
+                        senderRole: 'assistant',
+                        authorName: `Agent (${snapshot.workflow})`,
+                        visibility: 'private',
+                        copilotMode: 'agent',
+                        content: snapshot.steps?.map((s) => `• [${s.kind}] ${s.summary}`).join('\n') || `Run ${snapshot.status}`,
+                        proposal: snapshot.proposal
+                            ? {
+                                ...snapshot.proposal,
+                                plan: snapshot.verificationSummary || snapshot.proposal.plan || 'Agent verified patch',
+                            }
+                            : null,
+                        modelUsed: snapshot.modelUsed || '',
+                    },
+                ]);
+                return;
+            }
+
             const reply = await chatCopilot(roomId, {
                 clientId,
                 clientToken,
@@ -300,6 +363,16 @@ const CopilotDrawer = ({
                                 className={`rounded-md px-2.5 py-1 text-[10px] font-bold disabled:opacity-40 ${mode === 'edit' ? 'mode-chip' : 'text-slate-500'}`}
                             >
                                 Edit
+                            </button>
+                            <button
+                                type="button"
+                                aria-label="Agent"
+                                disabled={!canEditMode}
+                                title={!canEditMode ? `Disabled by AI policy (${aiPolicy})` : 'Plan, edit & verify in sandbox'}
+                                onClick={() => setMode('agent')}
+                                className={`rounded-md px-2.5 py-1 text-[10px] font-bold disabled:opacity-40 ${mode === 'agent' ? 'mode-chip' : 'text-slate-500'}`}
+                            >
+                                Agent
                             </button>
                         </div>
                         <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-white/5">
@@ -472,6 +545,34 @@ const CopilotDrawer = ({
                         </button>
                     )}
 
+                    {activeRun && (
+                        <div className="rounded-xl border border-sky-400/35 bg-sky-500/5 p-2.5 text-[11px] space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                                <span className="font-bold text-slate-800 dark:text-slate-100">
+                                    Agent Run ({activeRun.workflow}) · <span className="text-sync">{activeRun.status}</span>
+                                </span>
+                                {(activeRun.status === 'queued' || activeRun.status === 'running') && (
+                                    <button
+                                        type="button"
+                                        onClick={async () => {
+                                            await cancelAgentRun(roomId, activeRun.aiRunId, { clientId, clientToken });
+                                            setActiveRun((cur) => (cur ? { ...cur, status: 'cancelled' } : null));
+                                            toast.success('Agent run cancelled');
+                                        }}
+                                        className="rounded border border-rose-400/50 px-1.5 py-0.5 text-[10px] font-bold text-rose-500"
+                                    >
+                                        Cancel
+                                    </button>
+                                )}
+                            </div>
+                            {activeRun.verificationSummary && (
+                                <p className="text-[10px] font-semibold text-emerald-600 dark:text-sync">
+                                    {activeRun.verificationSummary}
+                                </p>
+                            )}
+                        </div>
+                    )}
+
                     {messages.map((msg) => (
                         <article
                             key={msg.messageId}
@@ -577,7 +678,13 @@ const CopilotDrawer = ({
                         <input
                             value={prompt}
                             onChange={(e) => setPrompt(e.target.value)}
-                            placeholder={mode === 'edit' ? 'Describe the edit to propose...' : 'Ask Copilot about this code...'}
+                            placeholder={
+                                mode === 'agent'
+                                    ? 'Give the agent a task to plan & verify...'
+                                    : mode === 'edit'
+                                        ? 'Describe the edit to propose...'
+                                        : 'Ask Copilot about this code...'
+                            }
                             className={inputClass}
                         />
                         <button

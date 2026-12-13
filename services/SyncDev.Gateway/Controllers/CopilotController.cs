@@ -530,6 +530,13 @@ public sealed partial class CopilotController : ControllerBase
             }
 
             var baseCode = await GetCodeAtRevisionAsync(roomId, storedProposal.BaseRevision, cancellationToken);
+            if (string.IsNullOrEmpty(baseCode)
+                && string.Equals(room.Revision, storedProposal.BaseRevision, StringComparison.Ordinal)
+                && !string.IsNullOrEmpty(room.Code))
+            {
+                baseCode = room.Code;
+            }
+
             if (string.IsNullOrEmpty(baseCode))
             {
                 return NotFound(new { message = "Base revision not found for proposal." });
@@ -659,6 +666,235 @@ public sealed partial class CopilotController : ControllerBase
             CodeSha256 = codeSha256,
             VerificationSummary = summary,
         }, cancellationToken: ct);
+    }
+
+    public sealed record StartAgentRunPostRequest(
+        string ClientId,
+        string ClientToken,
+        string Workflow,
+        string? Prompt = null,
+        string? Language = null,
+        string? Stderr = null);
+
+    public sealed record CancelAgentRunPostRequest(
+        string ClientId,
+        string ClientToken);
+
+    [HttpPost("runs")]
+    [EnableRateLimiting(ExecuteController.ExecuteRateLimitPolicy)]
+    public async Task<IActionResult> StartAgentRun(
+        string roomId,
+        [FromBody] StartAgentRunPostRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.Workflow))
+        {
+            return BadRequest(new { message = "Workflow name is required." });
+        }
+
+        try
+        {
+            var (room, client) = await _roomSync.AuthenticateRoomMemberAsync(
+                roomId,
+                request.ClientId,
+                request.ClientToken,
+                cancellationToken);
+
+            _ = RoomPolicies.TryParseRoomRole(client.Role, out var role);
+            _ = RoomPolicies.TryParseAiPolicy(room.AiPolicy, out var aiPolicy);
+            var workflow = request.Workflow.Trim().ToLowerInvariant();
+
+            if (workflow is "evidence-panel" or "interviewer-copilot")
+            {
+                if (role != RoomRole.Host)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = $"Workflow '{workflow}' is restricted to room hosts." });
+                }
+            }
+            else if (workflow is "copilot-agent" or "fix-verify")
+            {
+                if (!RoomPolicies.CanUseCopilotMode(role, aiPolicy, CopilotMode.Agent)
+                    || !RoomSyncService.CanClientEdit(client.Role, room.EditPolicy))
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new
+                    {
+                        message = $"Room AI/edit policy blocks workflow '{workflow}' for role '{client.Role}'.",
+                    });
+                }
+            }
+            else if (role == RoomRole.Observer || aiPolicy == AiPolicy.Off)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = $"Workflow '{workflow}' is not permitted in this room." });
+            }
+
+            var state = await _roomSync.GetRoomStateForMemberAsync(roomId, client.ClientId, cancellationToken);
+            var recentEvents = state.Events
+                .TakeLast(15)
+                .Select(e => new
+                {
+                    revision = e.Revision,
+                    eventType = e.Type,
+                    actorName = e.ActorName,
+                    createdAt = e.CreatedAt,
+                })
+                .ToList();
+            var eventsSummary = string.Join(
+                "\n",
+                recentEvents.Select(e => $"- [{e.createdAt}] {e.eventType} by {e.actorName} (rev {e.revision})"));
+
+            var inputJson = JsonSerializer.Serialize(new
+            {
+                prompt = request.Prompt?.Trim() ?? string.Empty,
+                language = request.Language ?? room.Language,
+                code = room.Code,
+                revision = room.Revision,
+                stderr = request.Stderr ?? string.Empty,
+                eventsSummary,
+                events = recentEvents,
+                verificationSummary = state.Tests.Count > 0 ? $"{state.Tests.Count} room test case(s) configured" : "No room tests",
+            }, JsonOptions);
+
+            var reply = await _intelligence.StartRunAsync(
+                new StartAiRunRequest
+                {
+                    RoomId = roomId,
+                    WorkspaceId = room.WorkspaceId?.ToString() ?? "anonymous",
+                    Workflow = workflow,
+                    CallerClientId = client.ClientId,
+                    CallerRole = client.Role,
+                    Revision = room.Revision,
+                    InputJson = inputJson,
+                },
+                cancellationToken: cancellationToken);
+
+            await _workspaceContext.RecordAuditAsync(
+                "copilot.run_started",
+                client.ClientId,
+                roomId,
+                room.WorkspaceId,
+                HttpContext.TraceIdentifier,
+                $"workflow={workflow} runId={reply.AiRunId}",
+                cancellationToken);
+
+            return Accepted(new
+            {
+                aiRunId = reply.AiRunId,
+                status = reply.Status,
+                workflow,
+            });
+        }
+        catch (RoomSyncException ex)
+        {
+            return StatusCode(ex.StatusCode, new { message = ex.Message });
+        }
+        catch (RpcException ex)
+        {
+            return MapRpcError(ex);
+        }
+    }
+
+    [HttpGet("runs/{runId}")]
+    public async Task<IActionResult> GetAgentRun(
+        string roomId,
+        string runId,
+        [FromQuery] string clientId,
+        [FromQuery] string clientToken,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (_, client) = await _roomSync.AuthenticateRoomMemberAsync(roomId, clientId, clientToken, cancellationToken);
+            var reply = await _intelligence.GetRunAsync(
+                new GetAiRunRequest { AiRunId = runId, RoomId = roomId },
+                cancellationToken: cancellationToken);
+
+            if (!reply.Found)
+            {
+                return NotFound(new { message = "AI run not found." });
+            }
+
+            if ((reply.Workflow is "evidence-panel" or "interviewer-copilot")
+                && !string.Equals(client.Role, "host", StringComparison.OrdinalIgnoreCase))
+            {
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Host-only AI run results cannot be viewed by participants." });
+            }
+
+            return Ok(new
+            {
+                aiRunId = reply.AiRunId,
+                workflow = reply.Workflow,
+                status = reply.Status,
+                modelUsed = reply.ModelUsed,
+                properties = TryParseJsonElement(reply.PropertiesJson),
+                steps = reply.Steps.Select(s => new
+                {
+                    stepId = s.StepId,
+                    stepOrder = s.StepOrder,
+                    kind = s.Kind,
+                    summary = s.Summary,
+                    payload = TryParseJsonElement(s.PayloadJson),
+                    createdAtUtc = s.CreatedAtUtc,
+                }),
+                proposalId = reply.ProposalId,
+                proposalStatus = reply.ProposalStatus,
+                proposalVerified = reply.ProposalVerified,
+                verificationSummary = reply.VerificationSummary,
+                codeSha256 = reply.CodeSha256,
+                proposal = TryParseJsonElement(reply.ProposalJson),
+            });
+        }
+        catch (RoomSyncException ex)
+        {
+            return StatusCode(ex.StatusCode, new { message = ex.Message });
+        }
+        catch (RpcException ex)
+        {
+            return MapRpcError(ex);
+        }
+    }
+
+    [HttpPost("runs/{runId}/cancel")]
+    public async Task<IActionResult> CancelAgentRun(
+        string roomId,
+        string runId,
+        [FromBody] CancelAgentRunPostRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (request is null)
+        {
+            return BadRequest(new { message = "Credentials are required." });
+        }
+
+        try
+        {
+            var (_, client) = await _roomSync.AuthenticateRoomMemberAsync(
+                roomId,
+                request.ClientId,
+                request.ClientToken,
+                cancellationToken);
+
+            var reply = await _intelligence.CancelRunAsync(
+                new CancelAiRunRequest
+                {
+                    AiRunId = runId,
+                    RoomId = roomId,
+                    CallerClientId = client.ClientId,
+                    CallerRole = client.Role,
+                },
+                cancellationToken: cancellationToken);
+
+            return reply.Ok
+                ? Ok(new { ok = true, message = reply.Message })
+                : BadRequest(new { ok = false, message = reply.Message });
+        }
+        catch (RoomSyncException ex)
+        {
+            return StatusCode(ex.StatusCode, new { message = ex.Message });
+        }
+        catch (RpcException ex)
+        {
+            return MapRpcError(ex);
+        }
     }
 
     private async Task TryUpdateProposalStatusAsync(

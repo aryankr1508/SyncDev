@@ -24,13 +24,19 @@ public sealed class AiRunEntity
     public string WorkspaceId { get; set; } = string.Empty;
     public string Workflow { get; set; } = "copilot";
     public string CallerRole { get; set; } = "participant";
+    public string CallerClientId { get; set; } = string.Empty;
     public string ModelUsed { get; set; } = string.Empty;
     public string PromptVersion { get; set; } = string.Empty;
-    public string Status { get; set; } = "completed";
+    public string Status { get; set; } = "queued"; // queued | running | completed | failed | cancelled
     public int PromptTokens { get; set; }
     public int CompletionTokens { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? CompletedAt { get; set; }
+    public string IdempotencyKey { get; set; } = string.Empty;
+    public string PropertiesJson { get; set; } = "{}";
+    public string InputJson { get; set; } = "{}";
+    public DateTimeOffset? LeaseExpiresAt { get; set; }
+    public int ResumeAttempts { get; set; }
 
     public ICollection<AiRunStepEntity> Steps { get; } = [];
 }

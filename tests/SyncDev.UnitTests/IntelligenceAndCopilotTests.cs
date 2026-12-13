@@ -1,13 +1,18 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
 using System.Text.Json;
 using Grpc.Core;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.FileProviders;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using SyncDev.Contracts.Intelligence.V1;
 using SyncDev.Domain.Primitives;
@@ -16,6 +21,7 @@ using SyncDev.Intelligence.Data;
 using SyncDev.Intelligence.Data.Entities;
 using SyncDev.Intelligence.Security;
 using SyncDev.Intelligence.Services;
+using SyncDev.ServiceDefaults;
 using Xunit;
 
 namespace SyncDev.UnitTests;
@@ -274,7 +280,7 @@ public sealed class IntelligenceAndCopilotTests
         var adapter = new StubProviderAdapter((target, _, _) =>
             new ModelCompletionResult("Consider a hash set for O(1) lookups.", target.ModelId, target.ProviderType, 50, 20));
         var router = new ModelRouterService(db, adapter, protector, config, TimeProvider.System, NullLogger<ModelRouterService>.Instance);
-        var grpc = new IntelligenceGrpcService(db, router, adapter, protector, new SsrfUrlGuard(config), TimeProvider.System);
+        var grpc = new IntelligenceGrpcService(db, router, adapter, protector, new SsrfUrlGuard(config), TimeProvider.System, NullLogger<IntelligenceGrpcService>.Instance);
 
         var stream = new CapturingStreamWriter();
         var callCtx = TestServerCallContext.Create();
@@ -345,7 +351,7 @@ public sealed class IntelligenceAndCopilotTests
         var adapter = new StubProviderAdapter((target, _, _) =>
             new ModelCompletionResult(jsonProposal, target.ModelId, target.ProviderType, 80, 45));
         var router = new ModelRouterService(db, adapter, protector, config, TimeProvider.System, NullLogger<ModelRouterService>.Instance);
-        var grpc = new IntelligenceGrpcService(db, router, adapter, protector, new SsrfUrlGuard(config), TimeProvider.System);
+        var grpc = new IntelligenceGrpcService(db, router, adapter, protector, new SsrfUrlGuard(config), TimeProvider.System, NullLogger<IntelligenceGrpcService>.Instance);
 
         var stream = new CapturingStreamWriter();
         await grpc.Chat(
@@ -920,6 +926,376 @@ public sealed class IntelligenceAndCopilotTests
         }
     }
 
+    // --- AI Run Tests (Phase 7a Step A) ---
+
+    private static IntelligenceGrpcService CreateGrpcService(IntelligenceDbContext db, ILogger<IntelligenceGrpcService>? logger = null)
+    {
+        var protector = new ApiKeyProtector(DataProtectionProvider.Create("SyncDev.Tests"));
+        var config = new ConfigurationBuilder().AddInMemoryCollection([]).Build();
+        var adapter = new StubProviderAdapter((_, _, _) => new ModelCompletionResult("OK", "test", "test", 10, 5));
+        var router = new ModelRouterService(db, adapter, protector, config, TimeProvider.System, NullLogger<ModelRouterService>.Instance);
+        return new IntelligenceGrpcService(db, router, adapter, protector, new SsrfUrlGuard(config), TimeProvider.System, logger ?? NullLogger<IntelligenceGrpcService>.Instance);
+    }
+
+    private static DefaultHttpContext CreateHttpContextWithGatewayToken(Dictionary<string, string>? claims = null)
+    {
+        var httpContext = new DefaultHttpContext();
+        var token = CreateFakeGatewayJwt(claims);
+        httpContext.Request.Headers.Authorization = $"Bearer {token}";
+        var env = new TestHostEnvironment { EnvironmentName = "Development" };
+        httpContext.RequestServices = new ServiceCollection()
+            .AddSingleton(new ServiceTokenService(
+                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Services:InternalAuthKey"] = "test-signing-key-at-least-32-chars-long!",
+                }).Build(),
+                env,
+                TimeProvider.System))
+            .BuildServiceProvider();
+        return httpContext;
+    }
+
+    private sealed class TestHostEnvironment : IHostEnvironment
+    {
+        public string EnvironmentName { get; set; } = "Development";
+        public string ApplicationName { get; set; } = "SyncDev.Tests";
+        public string ContentRootPath { get; set; } = Directory.GetCurrentDirectory();
+        public IFileProvider ContentRootFileProvider { get; set; } = new Microsoft.Extensions.FileProviders.PhysicalFileProvider(Directory.GetCurrentDirectory());
+    }
+
+    private static string CreateFakeGatewayJwt(Dictionary<string, string>? claims = null)
+    {
+        var header = Microsoft.AspNetCore.WebUtilities.Base64UrlTextEncoder.Encode(
+            System.Text.Encoding.UTF8.GetBytes("{\"alg\":\"HS256\",\"typ\":\"JWT\"}"));
+        var payloadDict = new Dictionary<string, object>
+        {
+            ["sub"] = "gateway",
+            ["aud"] = "syncdev-intelligence",
+            ["iss"] = "syncdev-gateway",
+            ["exp"] = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds()
+        };
+        if (claims != null)
+        {
+            foreach (var kvp in claims)
+            {
+                payloadDict[kvp.Key] = kvp.Value;
+            }
+        }
+        var payload = Microsoft.AspNetCore.WebUtilities.Base64UrlTextEncoder.Encode(
+            System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payloadDict, JsonOptions)));
+        var signingKey = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes("test-signing-key-at-least-32-chars-long!"));
+        var signatureBytes = HMACSHA256.HashData(signingKey, System.Text.Encoding.UTF8.GetBytes($"{header}.{payload}"));
+        var signature = Microsoft.AspNetCore.WebUtilities.Base64UrlTextEncoder.Encode(signatureBytes);
+        return $"{header}.{payload}.{signature}";
+    }
+
+    [Fact]
+    public async Task StartRunIdempotencySameInputReturnsSameRunId()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var request = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"test\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+
+        var response1 = await grpc.StartRun(request, callContext);
+        var response2 = await grpc.StartRun(request, callContext);
+
+        Assert.Equal(response1.AiRunId, response2.AiRunId);
+        Assert.Equal("queued", response1.Status);
+        Assert.Equal("queued", response2.Status);
+
+        var runCount = await db.AiRuns.CountAsync();
+        Assert.Equal(1, runCount);
+    }
+
+    [Fact]
+    public async Task StartRunIdempotencyDifferentRevisionCreatesNewRun()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var baseRequest = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{\"task\":\"test\"}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+
+        var response1 = await grpc.StartRun(baseRequest, callContext);
+
+        baseRequest.Revision = "rev-2";
+        var response2 = await grpc.StartRun(baseRequest, callContext);
+
+        Assert.NotEqual(response1.AiRunId, response2.AiRunId);
+        var runCount = await db.AiRuns.CountAsync();
+        Assert.Equal(2, runCount);
+    }
+
+    [Fact]
+    public async Task StartRunInvalidWorkflowRejected()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var request = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "invalid-workflow",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => grpc.StartRun(request, callContext));
+        Assert.Equal(StatusCode.InvalidArgument, ex.StatusCode);
+        Assert.Contains("Invalid workflow", ex.Status.Detail);
+    }
+
+    [Fact]
+    public async Task StartRunMissingWorkspaceIdRejected()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var request = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{}",
+            WorkspaceId = "",
+            Revision = "rev-1"
+        };
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => grpc.StartRun(request, callContext));
+        Assert.Equal(StatusCode.InvalidArgument, ex.StatusCode);
+        Assert.Contains("WorkspaceId is required", ex.Status.Detail);
+    }
+
+    [Fact]
+    public async Task StartRunWithoutGatewayTokenRejected()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = new DefaultHttpContext();
+        var env = new TestHostEnvironment { EnvironmentName = "Development" };
+        httpContext.RequestServices = new ServiceCollection()
+            .AddSingleton(new ServiceTokenService(
+                new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Services:InternalAuthKey"] = "test-signing-key-at-least-32-chars-long!",
+                }).Build(),
+                env,
+                TimeProvider.System))
+            .BuildServiceProvider();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var request = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => grpc.StartRun(request, callContext));
+        Assert.Equal(StatusCode.PermissionDenied, ex.StatusCode);
+    }
+
+    [Fact]
+    public async Task StartRunWithNonGatewaySubRejected()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken(new Dictionary<string, string> { ["sub"] = "not-gateway" });
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var request = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() => grpc.StartRun(request, callContext));
+        Assert.Equal(StatusCode.PermissionDenied, ex.StatusCode);
+        Assert.Contains("subject must be 'gateway'", ex.Status.Detail);
+    }
+
+    [Fact]
+    public async Task CancelRunOwnerCanCancel()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var startRequest = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var startResponse = await grpc.StartRun(startRequest, callContext);
+
+        var cancelRequest = new CancelAiRunRequest
+        {
+            AiRunId = startResponse.AiRunId,
+            RoomId = "room-1",
+            CallerClientId = "client-1",
+            CallerRole = "participant"
+        };
+        var cancelResponse = await grpc.CancelRun(cancelRequest, callContext);
+
+        Assert.True(cancelResponse.Ok);
+        var run = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(startResponse.AiRunId));
+        Assert.Equal("cancelled", run.Status);
+    }
+
+    [Fact]
+    public async Task CancelRunHostCanCancel()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var startRequest = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "participant",
+            InputJson = "{}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var startResponse = await grpc.StartRun(startRequest, callContext);
+
+        var cancelRequest = new CancelAiRunRequest
+        {
+            AiRunId = startResponse.AiRunId,
+            RoomId = "room-1",
+            CallerClientId = "different-client",
+            CallerRole = "host"
+        };
+        var cancelResponse = await grpc.CancelRun(cancelRequest, callContext);
+
+        Assert.True(cancelResponse.Ok);
+        var run = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(startResponse.AiRunId));
+        Assert.Equal("cancelled", run.Status);
+    }
+
+    [Fact]
+    public async Task CancelRunOtherClientCannotCancel()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var startRequest = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "participant",
+            InputJson = "{}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var startResponse = await grpc.StartRun(startRequest, callContext);
+
+        var cancelRequest = new CancelAiRunRequest
+        {
+            AiRunId = startResponse.AiRunId,
+            RoomId = "room-1",
+            CallerClientId = "client-2",
+            CallerRole = "participant"
+        };
+        var cancelResponse = await grpc.CancelRun(cancelRequest, callContext);
+
+        Assert.False(cancelResponse.Ok);
+        Assert.Contains("Not authorized", cancelResponse.Message);
+        var run = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(startResponse.AiRunId));
+        Assert.Equal("queued", run.Status);
+    }
+
+    [Fact]
+    public async Task CancelRunFinishedRunRefused()
+    {
+        await using var db = CreateInMemoryDb();
+        var grpc = CreateGrpcService(db);
+        var httpContext = CreateHttpContextWithGatewayToken();
+        var callContext = TestServerCallContext.CreateWithHttpContext(httpContext);
+
+        var startRequest = new StartAiRunRequest
+        {
+            RoomId = "room-1",
+            Workflow = "copilot-agent",
+            CallerClientId = "client-1",
+            CallerRole = "host",
+            InputJson = "{}",
+            WorkspaceId = "ws-1",
+            Revision = "rev-1"
+        };
+        var startResponse = await grpc.StartRun(startRequest, callContext);
+
+        var run = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(startResponse.AiRunId));
+        run.Status = "completed";
+        run.CompletedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync();
+
+        var cancelRequest = new CancelAiRunRequest
+        {
+            AiRunId = startResponse.AiRunId,
+            RoomId = "room-1",
+            CallerClientId = "client-1",
+            CallerRole = "host"
+        };
+        var cancelResponse = await grpc.CancelRun(cancelRequest, callContext);
+
+        Assert.False(cancelResponse.Ok);
+        Assert.Contains("already completed", cancelResponse.Message);
+        var runAfter = await db.AiRuns.FirstAsync(r => r.AiRunId == Guid.Parse(startResponse.AiRunId));
+        Assert.Equal("completed", runAfter.Status);
+    }
+
     private sealed class TestServerCallContext : ServerCallContext
     {
         protected override string MethodCore => "test";
@@ -934,6 +1310,13 @@ public sealed class IntelligenceAndCopilotTests
         protected override AuthContext AuthContextCore { get; } = new(null, []);
         protected override ContextPropagationToken CreatePropagationTokenCore(ContextPropagationOptions? options) => null!;
         protected override Task WriteResponseHeadersAsyncCore(Metadata responseHeaders) => Task.CompletedTask;
+
         public static TestServerCallContext Create() => new();
+        public static TestServerCallContext CreateWithHttpContext(HttpContext httpContext)
+        {
+            var ctx = new TestServerCallContext();
+            ctx.UserState["__HttpContext"] = httpContext;
+            return ctx;
+        }
     }
 }

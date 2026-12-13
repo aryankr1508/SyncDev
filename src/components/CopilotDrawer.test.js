@@ -8,6 +8,33 @@ describe('CopilotDrawer', () => {
 
     beforeEach(() => {
         global.fetch = vi.fn().mockImplementation((url, options) => {
+            if (url.includes('/copilot/runs') && options?.method === 'POST' && !url.includes('/cancel')) {
+                return Promise.resolve({
+                    ok: true,
+                    json: async () => ({ aiRunId: 'run-1', status: 'queued', workflow: 'copilot-agent' }),
+                });
+            }
+            if (url.includes('/copilot/runs/run-1')) {
+                return Promise.resolve({
+                    ok: true,
+                    json: async () => ({
+                        aiRunId: 'run-1',
+                        workflow: 'copilot-agent',
+                        status: 'completed',
+                        modelUsed: 'ollama/qwen2.5-coder:7b',
+                        steps: [{ stepId: 's1', stepOrder: 1, kind: 'plan', summary: 'Fix operator' }],
+                        proposalId: 'prop-agent-1',
+                        proposalStatus: 'verified',
+                        verificationSummary: 'Verified: 2/2 tests passed',
+                        proposal: {
+                            proposalId: 'prop-agent-1',
+                            plan: 'Verified fix',
+                            stale: false,
+                            hunks: [{ originalSnippet: 'a - b', replacementSnippet: 'a + b', reason: 'fix' }],
+                        },
+                    }),
+                });
+            }
             if (url.includes('/copilot/messages')) {
                 return Promise.resolve({ ok: true, json: async () => ({ messages: [] }) });
             }
@@ -131,5 +158,29 @@ describe('CopilotDrawer', () => {
                 'Algorithms Guide · Window Patterns'
             )
         );
+    });
+
+    it('runs Agent mode workflow and displays verified patch', async () => {
+        render(
+            <CopilotDrawer
+                open
+                onClose={vi.fn()}
+                roomId="room-1"
+                clientId="host-1"
+                clientToken="tok-1"
+                currentRole="host"
+                aiPolicy="agent"
+                code="return a - b;"
+            />
+        );
+
+        fireEvent.click(screen.getByRole('button', { name: 'Agent' }));
+        fireEvent.change(screen.getByPlaceholderText(/Give the agent a task/i), {
+            target: { value: 'Fix failing test' },
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+        await waitFor(() => expect(screen.getByText(/Verified: 2\/2 tests passed/i)).toBeInTheDocument());
+        expect(screen.getByRole('button', { name: 'Accept' })).toBeInTheDocument();
     });
 });
