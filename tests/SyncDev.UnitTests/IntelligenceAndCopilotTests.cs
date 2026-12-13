@@ -705,6 +705,128 @@ public sealed class IntelligenceAndCopilotTests
         Assert.True(applyDoc.RootElement.GetProperty("applied").GetBoolean());
     }
 
+    [Fact]
+    public async Task ApplyProposalCodeSha256MismatchReturns409AndLeavesRoomUnchanged()
+    {
+        const string storedHunks = "[{\"filePath\":\"main\",\"startLine\":2,\"endLine\":2,\"originalSnippet\":\"    return a - b\",\"replacementSnippet\":\"    return a + b\",\"reason\":\"Fix bug\"}]";
+
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory()
+            .WithWebHostBuilder(b => b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IntelligenceGrpc.IntelligenceGrpcClient>();
+                var fake = new FakeIntelligenceClient("apply-mismatch", "prop-mismatch", storedHunks);
+                fake.SetStatus("verified");
+                fake.SetCodeSha256("wrong-hash-1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcd");
+                services.AddSingleton<IntelligenceGrpc.IntelligenceGrpcClient>(fake);
+            }));
+        using var client = factory.CreateClient();
+
+        const string roomId = "apply-mismatch";
+        const string hostClientId = "host-m-1";
+        const string hostToken = "host-m-secret-1";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "mismatch-host-key",
+            mode = "debugging",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "def add(a, b):\n    return a - b\n",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var stateBefore = await client.GetAsync($"/api/rooms/{roomId}/replay?clientId={hostClientId}&clientToken={hostToken}");
+        Assert.Equal(HttpStatusCode.OK, stateBefore.StatusCode);
+        using var beforeDoc = JsonDocument.Parse(await stateBefore.Content.ReadAsStringAsync());
+        var revisionBefore = beforeDoc.RootElement.GetProperty("currentRevision").GetString();
+
+        var applyResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/apply", new
+        {
+            clientId = hostClientId,
+            clientToken = hostToken,
+            proposalId = "prop-mismatch",
+            summary = "Fix subtraction to addition",
+        });
+        Assert.Equal(HttpStatusCode.Conflict, applyResp.StatusCode);
+
+        var stateAfter = await client.GetAsync($"/api/rooms/{roomId}/replay?clientId={hostClientId}&clientToken={hostToken}");
+        Assert.Equal(HttpStatusCode.OK, stateAfter.StatusCode);
+        using var afterDoc = JsonDocument.Parse(await stateAfter.Content.ReadAsStringAsync());
+        var revisionAfter = afterDoc.RootElement.GetProperty("currentRevision").GetString();
+        Assert.Equal(revisionBefore, revisionAfter);
+
+        var codeAfter = afterDoc.RootElement.GetProperty("code").GetString();
+        Assert.Contains("return a - b", codeAfter);
+    }
+
+    [Fact]
+    public async Task ApplyProposalVerifiedWithEmptyHashReturns400()
+    {
+        const string storedHunks = "[{\"filePath\":\"main\",\"startLine\":2,\"endLine\":2,\"originalSnippet\":\"    return a - b\",\"replacementSnippet\":\"    return a + b\",\"reason\":\"Fix bug\"}]";
+
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory()
+            .WithWebHostBuilder(b => b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IntelligenceGrpc.IntelligenceGrpcClient>();
+                var fake = new FakeIntelligenceClient("apply-empty-hash", "prop-empty-hash", storedHunks);
+                fake.SetStatus("verified");
+                fake.SetCodeSha256("");
+                services.AddSingleton<IntelligenceGrpc.IntelligenceGrpcClient>(fake);
+            }));
+        using var client = factory.CreateClient();
+
+        const string roomId = "apply-empty-hash";
+        const string hostClientId = "host-eh-1";
+        const string hostToken = "host-eh-secret-1";
+
+        var joinResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            username = "Host",
+            clientId = hostClientId,
+            clientToken = hostToken,
+            hostKey = "empty-hash-host-key",
+            mode = "debugging",
+        });
+        Assert.Equal(HttpStatusCode.OK, joinResp.StatusCode);
+
+        var codeResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "code",
+            roomId,
+            clientId = hostClientId,
+            clientToken = hostToken,
+            code = "def add(a, b):\n    return a - b\n",
+            revision = "r1",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, codeResp.StatusCode);
+
+        var applyResp = await client.PostAsJsonAsync($"/api/rooms/{roomId}/copilot/apply", new
+        {
+            clientId = hostClientId,
+            clientToken = hostToken,
+            proposalId = "prop-empty-hash",
+            summary = "Fix subtraction to addition",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, applyResp.StatusCode);
+    }
+
     private sealed class FakeIntelligenceClient : IntelligenceGrpc.IntelligenceGrpcClient
     {
         private readonly string _roomId;
