@@ -287,6 +287,7 @@ public sealed class ReplayController : ControllerBase
                 currentRevision = state.Revision,
                 createdAt = state.CreatedAt,
                 expiresAt = state.ExpiresAt,
+                code = state.Code,
                 events = state.Events,
                 checkpointCount = state.Events.Count(e => e.Type == "checkpoint"),
                 runCount = state.Events.Count(e => e.Type is "run" or "test-run"),
