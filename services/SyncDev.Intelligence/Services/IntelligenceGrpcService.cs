@@ -487,7 +487,9 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
 
         // Enforce max ONE active (queued/running) run per room with a different idempotency key
         var activeRun = await _db.AiRuns
-            .FirstOrDefaultAsync(r => r.RoomId == request.RoomId && (r.Status == "queued" || r.Status == "running"), ct);
+            .Where(r => r.RoomId == request.RoomId && (r.Status == "queued" || r.Status == "running"))
+            .AsNoTracking()
+            .FirstOrDefaultAsync(ct);
         if (activeRun is not null)
         {
             throw new RpcException(new Status(StatusCode.ResourceExhausted, "A run is already in progress for this room."));
@@ -517,7 +519,23 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         };
 
         _db.AiRuns.Add(run);
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation } pgEx)
+        {
+            if (string.Equals(pgEx.ConstraintName, "ai_runs_idempotency_idx", StringComparison.Ordinal))
+            {
+                var race = await _db.AiRuns.AsNoTracking().FirstOrDefaultAsync(r => r.IdempotencyKey == keyHash, ct);
+                if (race is not null)
+                {
+                    return new StartAiRunResponse { AiRunId = race.AiRunId.ToString(), Status = race.Status };
+                }
+            }
+
+            throw new RpcException(new Status(StatusCode.ResourceExhausted, "A run is already in progress for this room."));
+        }
 
         return new StartAiRunResponse { AiRunId = runId.ToString(), Status = "queued" };
     }
