@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Grpc.Core;
 using Grpc.Net.Client;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -12,12 +13,19 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using SyncDev.Contracts.Execution.V1;
+using SyncDev.Contracts.Intelligence.V1;
 using SyncDev.Execution;
 using SyncDev.Execution.Data;
 using SyncDev.Gateway.Data;
 using SyncDev.Gateway.Data.Entities;
 using SyncDev.Gateway.Services;
+using SyncDev.Intelligence;
+using SyncDev.Intelligence.Data;
+using SyncDev.Intelligence.Data.Entities;
+using SyncDev.Intelligence.Security;
+using SyncDev.Intelligence.Services;
 using SyncDev.ServiceDefaults;
 using Xunit;
 
@@ -175,5 +183,124 @@ public sealed class SecurityHardeningRegressionTests
         var headerReq = new HttpRequestMessage(HttpMethod.Get, "/reports/rep-qs-check");
         headerReq.Headers.Add("x-syncdev-host-key", "secret-hk-99");
         Assert.Equal(HttpStatusCode.OK, (await client.SendAsync(headerReq)).StatusCode);
+    }
+
+    [Fact]
+    public void ServiceTokenServiceSupportsPerServiceKeysAndDistinctCallerIdentity()
+    {
+        var env = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment { EnvironmentName = Environments.Production };
+        var gatewayConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Services:CallerIdentity"] = "syncdev-gateway",
+                ["Services:InternalAuthKey"] = "shared-fallback-key-32-bytes-long!!",
+                ["Services:ServiceKeys:syncdev-gateway"] = "gateway-only-secret-key-32-bytes!!",
+                ["Services:ServiceKeys:syncdev-intelligence"] = "intel-only-secret-key-32-bytes!!",
+            })
+            .Build();
+        var intelConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Services:CallerIdentity"] = "syncdev-intelligence",
+                ["Services:InternalAuthKey"] = "shared-fallback-key-32-bytes-long!!",
+                ["Services:ServiceKeys:syncdev-gateway"] = "gateway-only-secret-key-32-bytes!!",
+                ["Services:ServiceKeys:syncdev-intelligence"] = "intel-only-secret-key-32-bytes!!",
+            })
+            .Build();
+
+        var gatewayTokens = new ServiceTokenService(gatewayConfig, env);
+        var intelTokens = new ServiceTokenService(intelConfig, env);
+
+        var token = gatewayTokens.IssueToken("syncdev-intelligence");
+        Assert.True(intelTokens.TryValidateToken(token, "syncdev-intelligence", out _, out var subject));
+        Assert.Equal("syncdev-gateway", subject);
+
+        var rogueConfig = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Services:CallerIdentity"] = "syncdev-rogue",
+                ["Services:InternalAuthKey"] = "rogue-only-secret-key-32-bytes!!!!",
+            })
+            .Build();
+        var rogueToken = new ServiceTokenService(rogueConfig, env).IssueToken("syncdev-intelligence");
+        Assert.False(intelTokens.TryValidateToken(rogueToken, "syncdev-intelligence", out _, out _));
+    }
+
+    [Fact]
+    public async Task StartRunRejectsSecondActiveRunForSameRoom()
+    {
+        // Use WebApplicationFactory with a unique InMemory database to avoid cross-scope issues.
+        var dbName = $"intel-active-{Guid.NewGuid():N}";
+        await using var factory = new WebApplicationFactory<IntelligenceEntryPoint>()
+            .WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Development");
+                builder.UseSetting("Messaging:Transport", "InMemory");
+                builder.UseSetting("ConnectionStrings:syncdev", "InMemory"); // Will be overridden below
+                builder.ConfigureServices(services =>
+                {
+                    services.RemoveAll<IDbContextOptionsConfiguration<IntelligenceDbContext>>();
+                    services.RemoveAll<DbContextOptions<IntelligenceDbContext>>();
+                    services.RemoveAll<IntelligenceDbContext>();
+                    services.AddDbContext<IntelligenceDbContext>(o => o.UseInMemoryDatabase(dbName));
+                });
+            });
+
+        // Seed an active run directly in the database
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<IntelligenceDbContext>();
+            db.AiRuns.Add(new AiRunEntity
+            {
+                AiRunId = Guid.NewGuid(),
+                RoomId = "room-active-1",
+                Workflow = "evidence-panel",
+                PromptVersion = "v1",
+                Status = "running",
+                IdempotencyKey = "idem-existing-1",
+                CreatedAt = DateTimeOffset.UtcNow,
+            });
+            await db.SaveChangesAsync();
+        }
+
+        using var httpClient = factory.CreateClient();
+        using var channel = GrpcChannel.ForAddress(
+            factory.Server.BaseAddress,
+            new GrpcChannelOptions { HttpHandler = factory.Server.CreateHandler() });
+        var grpc = new IntelligenceGrpc.IntelligenceGrpcClient(channel);
+
+        // Get a valid gateway service token
+        var tokens = factory.Services.GetRequiredService<ServiceTokenService>();
+        var validGatewayToken = tokens.IssueToken("syncdev-intelligence", subjectOverride: "gateway");
+
+        var ex = await Assert.ThrowsAsync<RpcException>(() =>
+            grpc.StartRunAsync(
+                new StartAiRunRequest
+                {
+                    RoomId = "room-active-1",
+                    WorkspaceId = "ws-active-1",
+                    Workflow = "evidence-panel",
+                },
+                new Metadata { { "authorization", $"Bearer {validGatewayToken}" } }).ResponseAsync);
+        Assert.Equal(StatusCode.ResourceExhausted, ex.StatusCode);
+    }
+
+    // Minimal stubs for direct service testing
+    private sealed class StubProviderAdapter : IProviderAdapter
+    {
+        public Task<(bool Ok, string Message, IReadOnlyList<string> Models)> TestConnectionAsync(
+            ProviderTarget target, CancellationToken ct) =>
+            Task.FromResult<(bool, string, IReadOnlyList<string>)>((true, "OK", [target.ModelId]));
+
+        public Task<ModelCompletionResult> CompleteAsync(
+            ProviderTarget target, string systemPrompt, string userPrompt, CancellationToken ct) =>
+            Task.FromResult(new ModelCompletionResult("stub", target.ModelId, target.ProviderType, 0, 0));
+    }
+
+    private sealed class StubAgentWorkflow : IAiRunWorkflow
+    {
+        public string Name => "stub";
+        public Task ExecuteAsync(AiRunEntity run, CancellationToken ct) =>
+            Task.CompletedTask;
     }
 }
