@@ -133,6 +133,26 @@ builder.Services.AddRateLimiter(options =>
                 AutoReplenishment = true,
             });
     });
+
+    // Copilot agent run rate limit: 5 runs/min per (authenticated client id + room id), never by IP
+    options.AddPolicy("copilot-run", httpContext =>
+    {
+        var routeData = httpContext.GetRouteData();
+        var roomId = routeData?.Values["roomId"]?.ToString() ?? "unknown";
+        var clientId = httpContext.User?.FindFirst("client_id")?.Value
+            ?? httpContext.Request.Headers["X-Client-Id"].FirstOrDefault()
+            ?? "anonymous";
+        var partitionKey = $"copilot-run:{clientId}:{roomId}";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 5,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true,
+            });
+    });
 });
 
 builder.Services.AddScoped<ITenantAccessor, ScopedTenantAccessor>();

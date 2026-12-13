@@ -681,7 +681,7 @@ public sealed partial class CopilotController : ControllerBase
         string ClientToken);
 
     [HttpPost("runs")]
-    [EnableRateLimiting(ExecuteController.ExecuteRateLimitPolicy)]
+    [EnableRateLimiting("copilot-run")]
     public async Task<IActionResult> StartAgentRun(
         string roomId,
         [FromBody] StartAgentRunPostRequest request,
@@ -704,6 +704,24 @@ public sealed partial class CopilotController : ControllerBase
             _ = RoomPolicies.TryParseAiPolicy(room.AiPolicy, out var aiPolicy);
             var workflow = request.Workflow.Trim().ToLowerInvariant();
 
+            // Define allowlist of valid workflows
+            var validWorkflows = new[]
+            {
+                "copilot-agent",
+                "fix-verify",
+                "evidence-panel",
+                "interviewer-copilot",
+                "replay-chapters",
+                "tutor",
+                "incident-writer",
+            };
+
+            if (!validWorkflows.Contains(workflow))
+            {
+                return BadRequest(new { message = $"Invalid workflow: {workflow}. Valid: {string.Join(", ", validWorkflows)}" });
+            }
+
+            // Workflow authorization
             if (workflow is "evidence-panel" or "interviewer-copilot")
             {
                 if (role != RoomRole.Host)
@@ -722,9 +740,20 @@ public sealed partial class CopilotController : ControllerBase
                     });
                 }
             }
-            else if (role == RoomRole.Observer || aiPolicy == AiPolicy.Off)
+            else
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new { message = $"Workflow '{workflow}' is not permitted in this room." });
+                // For all other workflows (replay-chapters, tutor, incident-writer, etc.):
+                // - Observers and AiPolicy.Off are always blocked
+                // - Non-hosts are blocked unless AiPolicy allows full copilot (Copilot or Agent)
+                if (role == RoomRole.Observer || aiPolicy == AiPolicy.Off)
+                {
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = $"Workflow '{workflow}' is not permitted in this room." });
+                }
+                if (role != RoomRole.Host && !RoomPolicies.CanUseCopilotMode(role, aiPolicy, CopilotMode.Edit))
+                {
+                    // HintsOnly only allows Ask mode; Edit/Agent modes require Copilot or Agent policy
+                    return StatusCode(StatusCodes.Status403Forbidden, new { message = $"Room AI policy '{room.AiPolicy}' does not allow workflow '{workflow}' for role '{client.Role}'." });
+                }
             }
 
             var state = await _roomSync.GetRoomStateForMemberAsync(roomId, client.ClientId, cancellationToken);
@@ -742,6 +771,12 @@ public sealed partial class CopilotController : ControllerBase
                 "\n",
                 recentEvents.Select(e => $"- [{e.createdAt}] {e.eventType} by {e.actorName} (rev {e.revision})"));
 
+            // Count only visible (non-hidden) tests for verification summary
+            var visibleTestCount = state.Tests.Count(t => !t.Hidden);
+            var verificationSummary = visibleTestCount > 0
+                ? $"{visibleTestCount} room test case(s) configured"
+                : "No room tests";
+
             var inputJson = JsonSerializer.Serialize(new
             {
                 prompt = request.Prompt?.Trim() ?? string.Empty,
@@ -751,7 +786,7 @@ public sealed partial class CopilotController : ControllerBase
                 stderr = request.Stderr ?? string.Empty,
                 eventsSummary,
                 events = recentEvents,
-                verificationSummary = state.Tests.Count > 0 ? $"{state.Tests.Count} room test case(s) configured" : "No room tests",
+                verificationSummary,
             }, JsonOptions);
 
             var reply = await _intelligence.StartRunAsync(
