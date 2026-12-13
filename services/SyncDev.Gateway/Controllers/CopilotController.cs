@@ -421,6 +421,20 @@ public sealed partial class CopilotController : ControllerBase
             return BadRequest(new { message = "Stored proposal contains no valid hunks." });
         }
 
+        // For verified proposals, require a non-empty code_sha256
+        if (string.Equals(storedProposal.Status, "verified", StringComparison.OrdinalIgnoreCase)
+            && string.IsNullOrEmpty(storedProposal.CodeSha256))
+        {
+            return BadRequest(new { message = "Verified proposal missing code_sha256; cannot apply." });
+        }
+
+        // For verified proposals, pass the stored code_sha256 to ApplyAiPatchAsync for validation
+        string? expectedCodeSha256 = null;
+        if (string.Equals(storedProposal.Status, "verified", StringComparison.OrdinalIgnoreCase))
+        {
+            expectedCodeSha256 = storedProposal.CodeSha256;
+        }
+
         try
         {
             var correlationId = Activity.Current?.TraceId.ToString() ?? HttpContext.TraceIdentifier;
@@ -433,20 +447,8 @@ public sealed partial class CopilotController : ControllerBase
                 storedHunks,
                 request.Summary,
                 correlationId,
-                cancellationToken);
-
-            // For verified proposals, ensure the applied code matches the verified code_sha256
-            if (string.Equals(storedProposal.Status, "verified", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrEmpty(storedProposal.CodeSha256))
-            {
-                var appliedCodeSha256 = ComputeSha256(state.Code);
-                if (!string.Equals(appliedCodeSha256, storedProposal.CodeSha256, StringComparison.OrdinalIgnoreCase))
-                {
-                    // Room code diverged after verification - reject
-                    await TryUpdateProposalStatusAsync(proposalId, roomId, "stale", request.ClientId, cancellationToken);
-                    return Conflict(new { message = "Room code has changed since verification; proposal is stale." });
-                }
-            }
+                cancellationToken,
+                expectedCodeSha256);
 
             await TryUpdateProposalStatusAsync(proposalId, roomId, "applied", request.ClientId, cancellationToken);
             await _workspaceContext.RecordAuditAsync(

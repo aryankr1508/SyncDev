@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging.Abstractions;
 using SyncDev.Contracts.Intelligence.V1;
 using SyncDev.Domain.Primitives;
+using SyncDev.Gateway.Services;
 using SyncDev.Intelligence.Data;
 using SyncDev.Intelligence.Data.Entities;
 using SyncDev.Intelligence.Security;
@@ -21,6 +22,11 @@ namespace SyncDev.UnitTests;
 
 public sealed class IntelligenceAndCopilotTests
 {
+    private static readonly JsonSerializerOptions JsonOptions = new JsonSerializerOptions
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
     private static IntelligenceDbContext CreateInMemoryDb()
     {
         var opts = new DbContextOptionsBuilder<IntelligenceDbContext>()
@@ -639,14 +645,21 @@ public sealed class IntelligenceAndCopilotTests
     {
         const string storedHunks = "[{\"filePath\":\"main\",\"startLine\":2,\"endLine\":2,\"originalSnippet\":\"    return a - b\",\"replacementSnippet\":\"    return a + b\",\"reason\":\"Fix bug\"}]";
 
-        // Test with "verified" status (agent-verified) - no code_sha256 check
+        // Test with "verified" status (agent-verified) - must have code_sha256
         await using var factory = new GatewaySmokeEndpointTests.GatewayFactory()
             .WithWebHostBuilder(b => b.ConfigureServices(services =>
             {
                 services.RemoveAll<IntelligenceGrpc.IntelligenceGrpcClient>();
                 var fake = new FakeIntelligenceClient("apply-room-v", "prop-apply-v", storedHunks);
                 fake.SetStatus("verified");
-                // Don't set CodeSha256 so the check is skipped
+                // Compute expected hash from the room code + hunks
+                const string roomCode = "def add(a, b):\n    return a - b\n";
+                var hunks = JsonSerializer.Deserialize<List<EditHunk>>(storedHunks, JsonOptions)!;
+                var applyResult = SnippetAnchor.TryApplyHunks(roomCode, hunks);
+                if (applyResult.Applied)
+                {
+                    fake.SetCodeSha256(SyncDev.Gateway.Services.RoomSyncService.ComputeSha256(applyResult.UpdatedCode));
+                }
                 services.AddSingleton<IntelligenceGrpc.IntelligenceGrpcClient>(fake);
             }));
         using var client = factory.CreateClient();

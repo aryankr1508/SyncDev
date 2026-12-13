@@ -699,7 +699,7 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
 
     public override async Task<OperationAck> CompleteVerification(CompleteVerificationRequest request, ServerCallContext context)
     {
-        // Authorization: only Gateway service JWT (issuer=syncdev-gateway) can call this
+        // Authorization: only Gateway service JWT (issuer=syncdev-gateway, sub=gateway) can call this
         var httpContext = context.GetHttpContext();
         var authHeader = httpContext?.Request.Headers.Authorization.ToString();
         var bearer = authHeader?.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) == true
@@ -718,8 +718,26 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
             throw new RpcException(new Status(StatusCode.PermissionDenied, error ?? "Invalid service token."));
         }
 
-        // Additional check: issuer must be syncdev-gateway (enforced by TryValidateToken)
-        // Token audience is already validated as "syncdev-intelligence"
+        // Check subject claim is "gateway"
+        var parts = bearer.Split('.');
+        if (parts.Length != 3)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Malformed service token."));
+        }
+        try
+        {
+            var payloadBytes = Microsoft.AspNetCore.WebUtilities.Base64UrlTextEncoder.Decode(parts[1]);
+            using var doc = System.Text.Json.JsonDocument.Parse(payloadBytes);
+            var sub = doc.RootElement.TryGetProperty("sub", out var s) ? s.GetString() : null;
+            if (!string.Equals(sub, "gateway", StringComparison.Ordinal))
+            {
+                throw new RpcException(new Status(StatusCode.PermissionDenied, "Service token subject must be 'gateway'."));
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException)
+        {
+            throw new RpcException(new Status(StatusCode.PermissionDenied, "Unreadable token payload."));
+        }
 
         var proposal = await _db.AiProposals
             .FirstOrDefaultAsync(p => p.ProposalId == request.ProposalId && p.RoomId == request.RoomId, context.CancellationToken);

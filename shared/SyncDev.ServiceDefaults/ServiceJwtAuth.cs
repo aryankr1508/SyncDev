@@ -20,6 +20,7 @@ public sealed class ServiceJwtOptions
 public sealed class ServiceTokenService
 {
     private const string Issuer = "syncdev-gateway";
+    private const string Subject = "gateway";
     private static readonly byte[] DevFallbackKey = Encoding.UTF8.GetBytes("syncdev-local-dev-only-service-jwt-key-32bytes!");
 
     private readonly byte[] _signingKey;
@@ -67,6 +68,7 @@ public sealed class ServiceTokenService
             iat = now.ToUnixTimeSeconds(),
             exp = exp.ToUnixTimeSeconds(),
             jti = Guid.NewGuid().ToString("N"),
+                sub = Subject,
         });
         var payload = Base64UrlTextEncoder.Encode(Encoding.UTF8.GetBytes(payloadJson));
         var signingInput = $"{header}.{payload}";
