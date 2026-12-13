@@ -228,7 +228,7 @@ public sealed class AiRunWorker : BackgroundService
         }
     }
 
-    private async Task<Guid> ClaimNextQueuedRunAsync(IntelligenceDbContext db, CancellationToken ct)
+    internal async Task<Guid> ClaimNextQueuedRunAsync(IntelligenceDbContext db, CancellationToken ct)
     {
         if (!db.Database.IsRelational())
         {
@@ -243,7 +243,7 @@ public sealed class AiRunWorker : BackgroundService
 
             next.Status = "running";
             next.LeaseExpiresAt = _timeProvider.GetUtcNow().AddSeconds(LeaseSeconds);
-            next.ResumeAttempts = 0;
+            // Do not reset ResumeAttempts here - only brand-new runs start at 0 (default)
             await db.SaveChangesAsync(ct);
             return next.AiRunId;
         }
@@ -257,8 +257,7 @@ public sealed class AiRunWorker : BackgroundService
             const string sql = """
                 UPDATE "ai"."ai_runs"
                 SET "status" = 'running',
-                    "lease_expires_at" = @leaseExpires,
-                    "resume_attempts" = 0
+                    "lease_expires_at" = @leaseExpires
                 WHERE "ai_run_id" = (
                     SELECT "ai_run_id"
                     FROM "ai"."ai_runs"
@@ -270,12 +269,16 @@ public sealed class AiRunWorker : BackgroundService
                 RETURNING "ai_run_id";
                 """;
 
-            await using var transaction = await db.Database.BeginTransactionAsync(ct);
+            // Use a new raw ADO.NET connection to avoid EF Core ambient transaction conflicts and connection sharing
+            var connectionString = db.Database.GetConnectionString();
+            await using var conn = new Npgsql.NpgsqlConnection(connectionString);
+            await conn.OpenAsync(ct);
+
             try
             {
-                var conn = db.Database.GetDbConnection();
+                await using var transaction = await conn.BeginTransactionAsync(ct);
                 await using var cmd = conn.CreateCommand();
-                cmd.Transaction = transaction.GetDbTransaction();
+                cmd.Transaction = transaction;
                 cmd.CommandText = sql;
                 var p = cmd.CreateParameter();
                 p.ParameterName = "leaseExpires";
@@ -289,7 +292,7 @@ public sealed class AiRunWorker : BackgroundService
             }
             catch
             {
-                await transaction.RollbackAsync(ct);
+                // Transaction will be rolled back on disposal
                 throw;
             }
         });
@@ -360,7 +363,7 @@ public sealed class AiRunWorker : BackgroundService
         }
     }
 
-    private async Task RecoverExpiredLeasesAsync(IntelligenceDbContext db, CancellationToken ct)
+    internal async Task RecoverExpiredLeasesAsync(IntelligenceDbContext db, CancellationToken ct)
     {
         if (!db.Database.IsRelational())
         {
@@ -417,7 +420,7 @@ public sealed class AiRunWorker : BackgroundService
         }
     }
 
-    private async Task MarkRunFailedAsync(IntelligenceDbContext db, AiRunEntity run, string error, CancellationToken ct)
+    internal async Task MarkRunFailedAsync(IntelligenceDbContext db, AiRunEntity run, string error, CancellationToken ct)
     {
         // Reload to avoid overwriting a concurrent cancellation
         await db.Entry(run).ReloadAsync(ct);
