@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.Threading;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -17,6 +18,9 @@ namespace SyncDev.UnitTests;
 
 public sealed class SignalRRoomHubTests
 {
+    // Signaled whenever a SignalR message is enqueued, so WaitUntilAsync wakes
+    // deterministically on message arrival instead of polling with Task.Delay.
+    private static readonly SemaphoreSlim _messageSignal = new(0, 1);
     [Fact]
     public async Task TwoClientsCollaborateViaSignalRWithHiddenTestRedactionAndTakeoverProtection()
     {
@@ -32,9 +36,9 @@ public sealed class SignalRRoomHubTests
         var partCodeChanges = new ConcurrentQueue<JsonElement>();
         var attackerErrors = new ConcurrentQueue<JsonElement>();
 
-        hostConn.On<JsonElement>("session-state", s => hostStates.Enqueue(s));
-        partConn.On<JsonElement>("session-state", s => partStates.Enqueue(s));
-        partConn.On<JsonElement>("code-change", c => partCodeChanges.Enqueue(c));
+        hostConn.On<JsonElement>("session-state", s => { hostStates.Enqueue(s); _messageSignal.Release(); });
+        partConn.On<JsonElement>("session-state", s => { partStates.Enqueue(s); _messageSignal.Release(); });
+        partConn.On<JsonElement>("code-change", c => { partCodeChanges.Enqueue(c); _messageSignal.Release(); });
 
         await hostConn.StartAsync();
         await partConn.StartAsync();
@@ -106,7 +110,7 @@ public sealed class SignalRRoomHubTests
 
         // 5. Attacker connection tries session takeover with Host's clientId -> receives room-error
         await using var attackerConn = CreateConnection(hubUri, server.CreateHandler());
-        attackerConn.On<JsonElement>("room-error", e => attackerErrors.Enqueue(e));
+        attackerConn.On<JsonElement>("room-error", e => { attackerErrors.Enqueue(e); _messageSignal.Release(); });
         await attackerConn.StartAsync();
 
         await attackerConn.InvokeAsync("JoinRoom", new
@@ -129,10 +133,16 @@ public sealed class SignalRRoomHubTests
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(5);
-        while (!condition() && DateTimeOffset.UtcNow < deadline)
+        var deadline = TimeProvider.System.GetUtcNow().AddSeconds(5);
+        while (!condition() && TimeProvider.System.GetUtcNow() < deadline)
         {
-            await Task.Delay(25);
+            var remaining = deadline - TimeProvider.System.GetUtcNow();
+            if (remaining <= TimeSpan.Zero)
+            {
+                break;
+            }
+            // Wake immediately when a SignalR message arrives instead of fixed polling.
+            await _messageSignal.WaitAsync(remaining);
         }
 
         Assert.True(condition(), "Timed out waiting for SignalR hub message.");
