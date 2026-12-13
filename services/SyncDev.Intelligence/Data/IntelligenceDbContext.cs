@@ -124,8 +124,10 @@ public sealed class IntelligenceDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(x => x.ThreadId).HasMaxLength(160);
             entity.Property(x => x.BaseRevision).HasMaxLength(160);
             entity.Property(x => x.Language).HasMaxLength(40);
-            entity.Property(x => x.Status).HasMaxLength(16).HasDefaultValue("pending");
+            entity.Property(x => x.Status).HasMaxLength(24).HasDefaultValue("pending");
             entity.Property(x => x.VerificationSummary).HasMaxLength(1000).HasDefaultValue(string.Empty);
+            entity.Property(x => x.EvaluationId).HasMaxLength(160).HasDefaultValue(string.Empty);
+            entity.Property(x => x.CodeSha256).HasMaxLength(64).HasDefaultValue(string.Empty);
 
             var hunksProp = entity.Property(x => x.HunksJson).HasColumnName("hunks");
             if (isNpgsql)

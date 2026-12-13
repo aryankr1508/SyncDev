@@ -17,6 +17,7 @@ service IntelligenceGrpc {
   rpc ListThreadMessages (ThreadQueryRequest) returns (ThreadMessagesResponse);
   rpc GetProposal (GetProposalRequest) returns (ProposalDetailsResponse);
   rpc UpdateProposalStatus (UpdateProposalStatusRequest) returns (OperationAck);
+  rpc CompleteVerification (CompleteVerificationRequest) returns (OperationAck);
 }
 
 message CopilotChatRequest {
@@ -212,6 +213,15 @@ message UpdateProposalStatusRequest {
   string room_id = 2;
   string status = 3; // applied | rejected | stale
   string actor_id = 4;
+}
+
+message CompleteVerificationRequest {
+  string proposal_id = 1;
+  string room_id = 2;
+  bool passed = 3;
+  string evaluation_id = 4;
+  string code_sha256 = 5;
+  string verification_summary = 6;
 }
 
 message OperationAck {

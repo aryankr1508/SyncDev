@@ -8,9 +8,11 @@ public sealed class AiProposalEntity
     public string BaseRevision { get; set; } = string.Empty;
     public string Language { get; set; } = "javascript";
     public string HunksJson { get; set; } = "[]";
-    public string Status { get; set; } = "pending"; // pending | applied | rejected | stale
+    public string Status { get; set; } = "pending"; // pending | pending_verification | verified | failed | applied | rejected | stale
     public bool Verified { get; set; }
     public string VerificationSummary { get; set; } = string.Empty;
+    public string EvaluationId { get; set; } = string.Empty;
+    public string CodeSha256 { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset? ResolvedAt { get; set; }
 }
