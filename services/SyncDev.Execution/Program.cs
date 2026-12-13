@@ -33,8 +33,10 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("syncde
 }
 
 builder.Services.AddScoped<IInboxStore, ExecutionPostgresInboxStore>();
+builder.Services.AddHttpClient("piston-bootstrap");
 builder.Services.AddHttpClient<IExecutionRunner, PistonExecutionRunner>();
 builder.Services.AddHostedService<ExecutionOutboxRelayHostedService>();
+builder.Services.AddHostedService<PistonBootstrapHostedService>();
 builder.Services.AddGrpc();
 
 builder.WebHost.ConfigureKestrel(options =>

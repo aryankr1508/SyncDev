@@ -121,15 +121,29 @@ public sealed class ExecuteController : ControllerBase
         {
             return BadRequest(new { message = ex.Status.Detail });
         }
+        catch (RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.PermissionDenied)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Status.Detail });
+        }
+        catch (RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.ResourceExhausted)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { message = ex.Status.Detail });
+        }
+        catch (RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.FailedPrecondition)
+        {
+            return UnprocessableEntity(new { message = ex.Status.Detail });
+        }
         catch (RpcException ex) when (ex.StatusCode == Grpc.Core.StatusCode.DeadlineExceeded)
         {
-            return StatusCode(StatusCodes.Status502BadGateway, new { message = "Execution provider timed out." });
+            return StatusCode(StatusCodes.Status504GatewayTimeout, new { message = "Execution timed out in sandbox." });
         }
-        catch (RpcException)
+        catch (RpcException ex)
         {
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
-                message = "The isolated execution service is temporarily unavailable.",
+                message = string.IsNullOrWhiteSpace(ex.Status.Detail)
+                    ? "The isolated execution service is temporarily unavailable."
+                    : $"Execution service unavailable: {ex.Status.Detail}",
             });
         }
     }

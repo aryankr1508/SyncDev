@@ -276,6 +276,11 @@ namespace SyncDev.Intelligence.Data.Migrations
                         .IsUnique()
                         .HasDatabaseName("ai_runs_idempotency_idx");
 
+                    b.HasIndex("RoomId")
+                        .IsUnique()
+                        .HasDatabaseName("ai_runs_one_active_per_room_idx")
+                        .HasFilter("status IN ('queued', 'running')");
+
                     b.HasIndex("RoomId", "CreatedAt")
                         .HasDatabaseName("ai_runs_room_idx");
 

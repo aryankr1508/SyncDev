@@ -323,7 +323,7 @@ Free-tier limits change. Re-verify at Phase 3 and record the decision as an ADR.
 ---
 
 ## 9. Seven-minute demo script
-1. **Model Hub.** Paste an Anthropic or OpenAI key, click Test, and route `agent` to it. The fallback is local Ollama.
+1. **Model Hub.** Paste an Anthropic or OpenAI key, click Test, and route `agent` to it. The fallback is local Ollama. use this nemotron key as of now - [NVIDIA key removed - stored in .env.local]
 2. **Interview.** Create a room from a problem with candidate AI set to `hints-only`. The candidate types and ghost completions appear. The host's **Live Interviewer Copilot** suggests a follow-up question.
 3. **Verified.** The candidate runs tests and sees **Verified 4/6** with hidden inputs invisible. A prompt-injection attempt in a code comment gets nothing.
 4. **Copilot in a debugging room.** In Agent mode: "make the failing tests pass". Cards stream (plan → edit → run → 6/6), then per-hunk accept, then undo, then accept again.

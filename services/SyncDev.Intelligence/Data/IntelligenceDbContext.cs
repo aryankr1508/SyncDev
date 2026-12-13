@@ -159,6 +159,10 @@ public sealed class IntelligenceDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(x => x.LeaseExpiresAt).HasColumnType("timestamp with time zone");
             entity.Property(x => x.ResumeAttempts).HasDefaultValue(0);
             entity.HasIndex(x => x.IdempotencyKey).IsUnique().HasDatabaseName("ai_runs_idempotency_idx");
+            entity.HasIndex(x => x.RoomId)
+                .IsUnique()
+                .HasFilter("status IN ('queued', 'running')")
+                .HasDatabaseName("ai_runs_one_active_per_room_idx");
             entity.HasIndex(x => new { x.RoomId, x.CreatedAt }).HasDatabaseName("ai_runs_room_idx");
         });
 

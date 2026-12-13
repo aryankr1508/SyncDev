@@ -15,15 +15,19 @@ public sealed class ServiceJwtOptions
 {
     public const string SectionName = "Services";
     public string? InternalAuthKey { get; set; }
+    public string? CallerIdentity { get; set; }
+    public Dictionary<string, string> ServiceKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class ServiceTokenService
 {
     private const string Issuer = "syncdev-gateway";
-    private const string Subject = "gateway";
+    private const string DefaultSubject = "gateway";
     private static readonly byte[] DevFallbackKey = Encoding.UTF8.GetBytes("syncdev-local-dev-only-service-jwt-key-32bytes!");
 
     private readonly byte[] _signingKey;
+    private readonly string _callerSubject;
+    private readonly Dictionary<string, byte[]> _audienceKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly TimeProvider _timeProvider;
 
     public ServiceTokenService(
@@ -51,10 +55,22 @@ public sealed class ServiceTokenService
             _signingKey = SHA256.HashData(Encoding.UTF8.GetBytes(configured));
         }
 
+        _callerSubject = string.IsNullOrWhiteSpace(configuration["Services:CallerIdentity"])
+            ? DefaultSubject
+            : configuration["Services:CallerIdentity"]!.Trim();
+
+        foreach (var child in configuration.GetSection("Services:ServiceKeys").GetChildren())
+        {
+            if (!string.IsNullOrWhiteSpace(child.Value) && child.Value.Length >= 32)
+            {
+                _audienceKeys[child.Key] = SHA256.HashData(Encoding.UTF8.GetBytes(child.Value));
+            }
+        }
+
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    public string IssueToken(string audience, TimeSpan? lifetime = null)
+    public string IssueToken(string audience, TimeSpan? lifetime = null, string? subjectOverride = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(audience);
         var now = _timeProvider.GetUtcNow();
@@ -68,17 +84,22 @@ public sealed class ServiceTokenService
             iat = now.ToUnixTimeSeconds(),
             exp = exp.ToUnixTimeSeconds(),
             jti = Guid.NewGuid().ToString("N"),
-                sub = Subject,
+            sub = string.IsNullOrWhiteSpace(subjectOverride) ? _callerSubject : subjectOverride.Trim(),
         });
         var payload = Base64UrlTextEncoder.Encode(Encoding.UTF8.GetBytes(payloadJson));
         var signingInput = $"{header}.{payload}";
-        var sig = HMACSHA256.HashData(_signingKey, Encoding.UTF8.GetBytes(signingInput));
+        var key = _audienceKeys.TryGetValue(audience, out var specific) ? specific : _signingKey;
+        var sig = HMACSHA256.HashData(key, Encoding.UTF8.GetBytes(signingInput));
         return $"{signingInput}.{Base64UrlTextEncoder.Encode(sig)}";
     }
 
     public bool TryValidateToken(string? token, string expectedAudience, out string? error)
+        => TryValidateToken(token, expectedAudience, out error, out _);
+
+    public bool TryValidateToken(string? token, string expectedAudience, out string? error, out string? subject)
     {
         error = null;
+        subject = null;
         if (string.IsNullOrWhiteSpace(token))
         {
             error = "Missing bearer token.";
@@ -96,7 +117,8 @@ public sealed class ServiceTokenService
         {
             var signingInputBytes = Encoding.UTF8.GetBytes($"{parts[0]}.{parts[1]}");
             var actualSig = Base64UrlTextEncoder.Decode(parts[2]);
-            var expectedSig = HMACSHA256.HashData(_signingKey, signingInputBytes);
+            var key = _audienceKeys.TryGetValue(expectedAudience, out var specific) ? specific : _signingKey;
+            var expectedSig = HMACSHA256.HashData(key, signingInputBytes);
             if (!CryptographicOperations.FixedTimeEquals(actualSig, expectedSig))
             {
                 error = "Invalid token signature.";
@@ -129,6 +151,7 @@ public sealed class ServiceTokenService
                 return false;
             }
 
+            subject = root.TryGetProperty("sub", out var s) ? s.GetString() : null;
             return true;
         }
         catch (Exception ex) when (ex is FormatException or JsonException)
@@ -191,7 +214,7 @@ public static class ServiceJwtApplicationExtensions
                 ? authHeader["Bearer ".Length..].Trim()
                 : null;
 
-            if (!tokens.TryValidateToken(bearer, expectedAudience, out var error))
+            if (!tokens.TryValidateToken(bearer, expectedAudience, out var error, out var subject))
             {
                 var isGrpc = context.Request.ContentType?.StartsWith("application/grpc", StringComparison.OrdinalIgnoreCase) == true;
                 if (isGrpc)
@@ -208,6 +231,11 @@ public static class ServiceJwtApplicationExtensions
                 context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                 await context.Response.WriteAsJsonAsync(new { message = error ?? "Unauthorized service call." });
                 return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(subject))
+            {
+                context.Items["SyncDev.ServiceSubject"] = subject;
             }
 
             await next();

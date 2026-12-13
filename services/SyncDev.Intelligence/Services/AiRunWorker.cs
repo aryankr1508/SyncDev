@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -14,6 +15,8 @@ public sealed class AiRunWorker : BackgroundService
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<AiRunWorker> _logger;
     private readonly TimeProvider _timeProvider;
+
+    private static readonly ActivitySource RunActivitySource = new("SyncDev.Intelligence");
 
     private const int LeaseSeconds = 30;
     private const int LeaseRenewalIntervalSeconds = 10; // Renew lease every 10s (well before 30s expiry)
@@ -170,7 +173,13 @@ public sealed class AiRunWorker : BackgroundService
             return;
         }
 
-        // 6. Execute workflow with independent scoped lease renewal and cancellation checking
+        // 6. Execute workflow with OTel span, independent scoped lease renewal and cancellation checking
+        using var activity = RunActivitySource.StartActivity($"ai.run.{run.Workflow}");
+        activity?.SetTag("gen_ai.operation.name", "agent_workflow");
+        activity?.SetTag("gen_ai.workflow", run.Workflow);
+        activity?.SetTag("gen_ai.run.id", run.AiRunId.ToString());
+        activity?.SetTag("gen_ai.room.id", run.RoomId);
+
         using var workflowCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var leaseRenewalTask = RunLeaseRenewalAsync(run.AiRunId, workflowCts.Token);
         var cancellationCheckTask = RunCancellationCheckAsync(run.AiRunId, workflowCts, workflowCts.Token);
@@ -183,6 +192,7 @@ public sealed class AiRunWorker : BackgroundService
             await db.Entry(run).ReloadAsync(ct);
             if (run.Status == "cancelled")
             {
+                activity?.SetTag("gen_ai.run.status", "cancelled");
                 LogRunCancelled(_logger, run.AiRunId, null);
                 return;
             }
@@ -196,6 +206,10 @@ public sealed class AiRunWorker : BackgroundService
                 await db.SaveChangesAsync(ct);
             }
 
+            activity?.SetTag("gen_ai.request.model", run.ModelUsed);
+            activity?.SetTag("gen_ai.usage.input_tokens", run.PromptTokens);
+            activity?.SetTag("gen_ai.usage.output_tokens", run.CompletionTokens);
+            activity?.SetTag("gen_ai.run.status", run.Status);
             LogRunCompleted(_logger, run.AiRunId, run.Status, null);
         }
         catch (OperationCanceledException) when (workflowCts.Token.IsCancellationRequested && !ct.IsCancellationRequested)

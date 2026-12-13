@@ -85,6 +85,7 @@ else
     }
 
     execution.WithEnvironment("Sandbox__PistonUrl", piston.GetEndpoint("http"))
+        .WithEnvironment("Sandbox__AutoInstallRuntimes", "true")
         .WaitFor(piston);
     intelligence.WithEnvironment("AI__OllamaUrl", ollama.GetEndpoint("http"))
         .WithEnvironment("AI__AllowlistedLocalHosts__0", "localhost")

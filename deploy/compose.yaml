@@ -175,6 +175,7 @@ services:
       Messaging__Transport: Kafka
       Messaging__BootstrapServers: redpanda:9092
       Sandbox__PistonUrl: http://piston:2000
+      Sandbox__AutoInstallRuntimes: "true"
       Services__InternalAuthKey: ${SERVICES_INTERNAL_AUTH_KEY:?SERVICES_INTERNAL_AUTH_KEY must be set in deploy/.env}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:

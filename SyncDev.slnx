@@ -14,6 +14,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/SyncDev.UnitTests/SyncDev.UnitTests.csproj" />
+    <Project Path="tests/SyncDev.Evals/SyncDev.Evals.csproj" />
     <Project Path="tests/SyncDev.IntegrationTests/SyncDev.IntegrationTests.csproj" />
   </Folder>
   <Project Path="SyncDev.AppHost/SyncDev.AppHost.csproj" />
