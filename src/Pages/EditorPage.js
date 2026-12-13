@@ -530,6 +530,8 @@ const EditorPage = () => {
                         }
                         roomId={roomId}
                         hostKey={roomSession?.hostKey || ''}
+                        clientId={clientId}
+                        clientToken={roomSession?.clientToken || ''}
                         session={session}
                         clients={clients}
                         currentRole={currentRole}

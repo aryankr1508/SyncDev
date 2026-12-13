@@ -1,7 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { getModeExperience } from '../session/modes';
-import { createReportShare, getScorecard, saveScorecard } from '../utils/productApi';
+import {
+    createReportShare,
+    getAgentRun,
+    getScorecard,
+    saveScorecard,
+    startAgentRun,
+} from '../utils/productApi';
 import { createSessionReport } from '../utils/sessionReport';
 import {
     ModeIcon,
@@ -70,6 +76,9 @@ const formatEventDetails = (event) => {
 };
 
 const TimelineTab = ({
+    roomId,
+    clientId = '',
+    clientToken = '',
     events,
     currentRole,
     experience,
@@ -81,6 +90,9 @@ const TimelineTab = ({
     const [filterType, setFilterType] = useState('all');
     const [title, setTitle] = useState('');
     const [note, setNote] = useState('');
+    const [chapters, setChapters] = useState([]);
+    const [chapterSummary, setChapterSummary] = useState('');
+    const [loadingChapters, setLoadingChapters] = useState(false);
     const filteredEvents = useMemo(
         () =>
             filterType === 'all'
@@ -224,25 +236,79 @@ const TimelineTab = ({
                 </div>
 
                 {events.length > 0 && (
-                    <div className="mb-2 flex flex-wrap gap-1">
-                        {['all', 'checkpoint', 'test-run', 'run', 'code'].map((type) => (
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap gap-1">
+                            {['all', 'checkpoint', 'test-run', 'run', 'code'].map((type) => (
+                                <button
+                                    key={type}
+                                    type="button"
+                                    onClick={() => {
+                                        setPlaying(false);
+                                        setFilterType(type);
+                                        setSelectedIndex(-1);
+                                    }}
+                                    className={`rounded-md px-2 py-0.5 text-[10px] font-bold capitalize ${
+                                        filterType === type
+                                            ? 'mode-chip'
+                                            : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5'
+                                    }`}
+                                >
+                                    {type}
+                                </button>
+                            ))}
+                        </div>
+                        {roomId && clientId && clientToken && (
                             <button
-                                key={type}
                                 type="button"
-                                onClick={() => {
-                                    setPlaying(false);
-                                    setFilterType(type);
-                                    setSelectedIndex(-1);
+                                disabled={loadingChapters}
+                                onClick={async () => {
+                                    setLoadingChapters(true);
+                                    try {
+                                        const started = await startAgentRun(roomId, {
+                                            clientId,
+                                            clientToken,
+                                            workflow: 'replay-chapters',
+                                        });
+                                        let snap = await getAgentRun(roomId, started.aiRunId, { clientId, clientToken });
+                                        for (let i = 0; i < 15 && !['completed', 'failed', 'cancelled'].includes(snap.status); i += 1) {
+                                            await new Promise((r) => setTimeout(r, 800));
+                                            snap = await getAgentRun(roomId, started.aiRunId, { clientId, clientToken });
+                                        }
+                                        setChapters(snap.properties?.chapters || []);
+                                        setChapterSummary(snap.properties?.summary || '');
+                                    } catch (err) {
+                                        toast.error(err.message);
+                                    } finally {
+                                        setLoadingChapters(false);
+                                    }
                                 }}
-                                className={`rounded-md px-2 py-0.5 text-[10px] font-bold capitalize ${
-                                    filterType === type
-                                        ? 'mode-chip'
-                                        : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5'
-                                }`}
+                                className="rounded-md border border-sync/50 px-2 py-0.5 text-[10px] font-bold text-sync"
                             >
-                                {type}
+                                {loadingChapters ? 'Chapters...' : 'AI Chapters'}
                             </button>
-                        ))}
+                        )}
+                    </div>
+                )}
+
+                {chapters.length > 0 && (
+                    <div className="mb-2 space-y-1 rounded-lg border border-sky-400/30 bg-sky-500/5 p-2">
+                        <div className="flex flex-wrap gap-1">
+                            {chapters.map((ch, idx) => (
+                                <button
+                                    key={`${ch.revision}-${idx}`}
+                                    type="button"
+                                    onClick={() => {
+                                        setPlaying(false);
+                                        setFilterType('all');
+                                        setSelectedIndex(Math.min(events.length - 1, Math.max(0, ch.index ?? 0)));
+                                    }}
+                                    className="rounded bg-white/80 px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-white/10 dark:text-slate-200"
+                                >
+                                    {ch.title}
+                                </button>
+                            ))}
+                        </div>
+                        {chapterSummary && <p className="text-[10px] text-slate-500">{chapterSummary}</p>}
                     </div>
                 )}
 
@@ -615,6 +681,8 @@ const SettingsTab = ({
 const ReportTab = ({
     roomId,
     hostKey = '',
+    clientId = '',
+    clientToken = '',
     currentRole,
     session,
     clients,
@@ -626,6 +694,8 @@ const ReportTab = ({
         [clients, roomId, session]
     );
     const isHost = currentRole === 'host';
+    const [evidenceDraft, setEvidenceDraft] = useState(null);
+    const [loadingEvidence, setLoadingEvidence] = useState(false);
     const [scorecard, setScorecard] = useState({
         recommendation: 'yes',
         correctnessScore: 4,
@@ -693,12 +763,60 @@ const ReportTab = ({
                         <h3 className="text-xs font-bold text-slate-800 dark:text-white">
                             Host Evaluation Scorecard
                         </h3>
-                        {scorecard.signedOff && (
-                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-sync">
-                                Signed Off
-                            </span>
-                        )}
+                        <div className="flex items-center gap-1.5">
+                            {clientId && clientToken && (
+                                <button
+                                    type="button"
+                                    disabled={loadingEvidence}
+                                    onClick={async () => {
+                                        setLoadingEvidence(true);
+                                        try {
+                                            const started = await startAgentRun(roomId, {
+                                                clientId,
+                                                clientToken,
+                                                workflow: 'evidence-panel',
+                                            });
+                                            let snap = await getAgentRun(roomId, started.aiRunId, { clientId, clientToken });
+                                            for (let i = 0; i < 20 && !['completed', 'failed', 'cancelled'].includes(snap.status); i += 1) {
+                                                await new Promise((r) => setTimeout(r, 900));
+                                                snap = await getAgentRun(roomId, started.aiRunId, { clientId, clientToken });
+                                            }
+                                            if (snap.properties?.draftSummary) {
+                                                setEvidenceDraft(snap.properties);
+                                                setScorecard((cur) => ({
+                                                    ...cur,
+                                                    summary: cur.summary || snap.properties.draftSummary,
+                                                }));
+                                                toast.success('AI Evidence Panel drafted (awaiting your sign-off)');
+                                            }
+                                        } catch (err) {
+                                            toast.error(err.message);
+                                        } finally {
+                                            setLoadingEvidence(false);
+                                        }
+                                    }}
+                                    className="rounded-md border border-violet-400/50 px-2 py-0.5 text-[10px] font-bold text-violet-600 dark:text-violet-300"
+                                >
+                                    {loadingEvidence ? 'Analyzing...' : 'AI Evidence Panel'}
+                                </button>
+                            )}
+                            {scorecard.signedOff && (
+                                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-sync">
+                                    Signed Off
+                                </span>
+                            )}
+                        </div>
                     </div>
+                    {evidenceDraft && (
+                        <div className="mt-2 rounded-lg border border-violet-400/30 bg-violet-500/5 p-2 text-[10px] space-y-1">
+                            <p className="font-bold text-violet-700 dark:text-violet-300">
+                                3-Analyst Panel Draft (Human Sign-Off Required)
+                            </p>
+                            <p className="text-slate-600 dark:text-slate-300 whitespace-pre-wrap">
+                                {evidenceDraft.draftSummary}
+                            </p>
+                        </div>
+                    )}
                     <div className="mt-2 grid grid-cols-2 gap-2">
                         {[
                             ['correctnessScore', 'Correctness'],
@@ -815,6 +933,8 @@ const SessionLabPanel = ({
     onClose,
     roomId,
     hostKey = '',
+    clientId = '',
+    clientToken = '',
     session,
     clients,
     currentRole,
@@ -939,6 +1059,9 @@ const SessionLabPanel = ({
             <div className="min-h-0 flex-1 overflow-y-auto p-4">
                 {activeTab === 'timeline' && (
                     <TimelineTab
+                        roomId={roomId}
+                        clientId={clientId}
+                        clientToken={clientToken}
                         events={session.events || []}
                         currentRole={currentRole}
                         experience={experience}
@@ -962,6 +1085,8 @@ const SessionLabPanel = ({
                     <ReportTab
                         roomId={roomId}
                         hostKey={hostKey}
+                        clientId={clientId}
+                        clientToken={clientToken}
                         currentRole={currentRole}
                         session={session}
                         clients={clients}

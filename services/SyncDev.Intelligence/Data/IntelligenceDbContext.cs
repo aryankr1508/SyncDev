@@ -150,9 +150,15 @@ public sealed class IntelligenceDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(x => x.WorkspaceId).HasMaxLength(128);
             entity.Property(x => x.Workflow).HasMaxLength(48);
             entity.Property(x => x.CallerRole).HasMaxLength(24);
+            entity.Property(x => x.CallerClientId).HasMaxLength(SessionLimits.ClientIdMaxLength);
             entity.Property(x => x.ModelUsed).HasMaxLength(160);
             entity.Property(x => x.PromptVersion).HasMaxLength(64);
             entity.Property(x => x.Status).HasMaxLength(24);
+            entity.Property(x => x.IdempotencyKey).HasMaxLength(64);
+            entity.Property(x => x.PropertiesJson).HasColumnType("jsonb").HasDefaultValueSql("'{}'::jsonb");
+            entity.Property(x => x.LeaseExpiresAt).HasColumnType("timestamp with time zone");
+            entity.Property(x => x.ResumeAttempts).HasDefaultValue(0);
+            entity.HasIndex(x => x.IdempotencyKey).IsUnique().HasDatabaseName("ai_runs_idempotency_idx");
             entity.HasIndex(x => new { x.RoomId, x.CreatedAt }).HasDatabaseName("ai_runs_room_idx");
         });
 

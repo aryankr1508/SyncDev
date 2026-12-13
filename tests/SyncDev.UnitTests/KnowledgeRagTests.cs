@@ -289,7 +289,8 @@ public sealed class KnowledgeRagTests
             adapter,
             protector,
             new SsrfUrlGuard(config),
-            TimeProvider.System);
+            TimeProvider.System,
+            NullLogger<IntelligenceGrpcService>.Instance);
 
         var emptyStream = new CapturingChatStream();
         await grpc.Chat(new CopilotChatRequest

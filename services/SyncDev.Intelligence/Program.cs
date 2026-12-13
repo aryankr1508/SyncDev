@@ -22,6 +22,14 @@ builder.Services.AddHttpClient("ai-provider", client =>
         sp.GetRequiredService<SsrfUrlGuard>().CreateSafeSocketsHttpHandler());
 builder.Services.AddScoped<IProviderAdapter, DefaultProviderAdapter>();
 builder.Services.AddScoped<ModelRouterService>();
+builder.Services.AddScoped<IAiRunWorkflow, CopilotAgentWorkflow>();
+builder.Services.AddScoped<IAiRunWorkflow, FixVerifyWorkflow>();
+builder.Services.AddScoped<IAiRunWorkflow, EvidencePanelWorkflow>();
+builder.Services.AddScoped<IAiRunWorkflow, InterviewerCopilotWorkflow>();
+builder.Services.AddScoped<IAiRunWorkflow, ReplayChaptersWorkflow>();
+builder.Services.AddScoped<IAiRunWorkflow, TutorWorkflow>();
+builder.Services.AddScoped<IAiRunWorkflow, IncidentWriterWorkflow>();
+builder.Services.AddHostedService<AiRunWorker>();
 
 builder.Services.AddDbContext<IntelligenceDbContext>((sp, options) =>
 {

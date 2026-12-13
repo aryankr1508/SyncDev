@@ -177,6 +177,12 @@ namespace SyncDev.Intelligence.Data.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("ai_run_id");
 
+                    b.Property<string>("CallerClientId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("caller_client_id");
+
                     b.Property<string>("CallerRole")
                         .IsRequired()
                         .HasMaxLength(24)
@@ -195,6 +201,21 @@ namespace SyncDev.Intelligence.Data.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("idempotency_key");
+
+                    b.Property<string>("InputJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("input_json");
+
+                    b.Property<DateTimeOffset?>("LeaseExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("lease_expires_at");
+
                     b.Property<string>("ModelUsed")
                         .IsRequired()
                         .HasMaxLength(160)
@@ -210,6 +231,19 @@ namespace SyncDev.Intelligence.Data.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)")
                         .HasColumnName("prompt_version");
+
+                    b.Property<string>("PropertiesJson")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("properties_json")
+                        .HasDefaultValueSql("'{}'::jsonb");
+
+                    b.Property<int>("ResumeAttempts")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("resume_attempts");
 
                     b.Property<string>("RoomId")
                         .IsRequired()
@@ -237,6 +271,10 @@ namespace SyncDev.Intelligence.Data.Migrations
 
                     b.HasKey("AiRunId")
                         .HasName("pk_ai_runs");
+
+                    b.HasIndex("IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("ai_runs_idempotency_idx");
 
                     b.HasIndex("RoomId", "CreatedAt")
                         .HasDatabaseName("ai_runs_room_idx");
