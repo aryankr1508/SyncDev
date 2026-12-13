@@ -23,4 +23,5 @@ public sealed class RoomEntity
     public ICollection<RoomTestEntity> Tests { get; } = [];
     public ScorecardEntity? Scorecard { get; set; }
     public ICollection<ReportShareEntity> ReportShares { get; } = [];
+    public ICollection<RoomFileEntity> Files { get; } = [];
 }

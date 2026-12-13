@@ -29,6 +29,7 @@ public sealed class CoreDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ProblemTestEntity> ProblemTests => Set<ProblemTestEntity>();
     public DbSet<ScorecardEntity> Scorecards => Set<ScorecardEntity>();
     public DbSet<ReportShareEntity> ReportShares => Set<ReportShareEntity>();
+    public DbSet<RoomFileEntity> RoomFiles => Set<RoomFileEntity>();
     public DbSet<AuditLogEntity> AuditLogs => Set<AuditLogEntity>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
@@ -321,6 +322,34 @@ public sealed class CoreDbContext : DbContext, IDataProtectionKeyContext
             entity.HasIndex(x => new { x.RoomId, x.ExpiresAt }).HasDatabaseName("report_shares_room_expires_idx");
             entity.HasOne(x => x.Room)
                 .WithMany(r => r.ReportShares)
+                .HasForeignKey(x => x.RoomId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<RoomFileEntity>(entity =>
+        {
+            entity.ToTable("room_files", table =>
+            {
+                if (isNpgsql)
+                {
+                    table.HasCheckConstraint("ck_room_files_path_safe", "path !~ '^/' AND path !~ '\\.\\.'");
+                    table.HasCheckConstraint("ck_room_files_content_max", "char_length(content) <= 100000");
+                    table.HasCheckConstraint("ck_room_files_max_files_per_room", "(select count(*) from core.room_files rmf2 where rmf2.room_id = rmf.room_id) <= 20");
+                }
+            });
+
+            entity.HasKey(x => x.RoomFileId);
+            entity.Property(x => x.RoomId).HasMaxLength(SessionLimits.RoomIdMaxLength);
+            entity.Property(x => x.Path).HasMaxLength(260);
+            entity.Property(x => x.Content).HasMaxLength(100_000);
+            entity.Property(x => x.Language).HasMaxLength(40).HasDefaultValue("javascript");
+            entity.Property(x => x.UpdatedAt).HasDefaultValueSql("now()");
+
+            entity.HasIndex(x => new { x.RoomId, x.Path }).IsUnique()
+                .HasDatabaseName("room_files_room_id_path_uidx");
+
+            entity.HasOne(x => x.Room)
+                .WithMany(r => r.Files)
                 .HasForeignKey(x => x.RoomId)
                 .OnDelete(DeleteBehavior.Cascade);
         });

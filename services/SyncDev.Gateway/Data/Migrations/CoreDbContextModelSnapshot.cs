@@ -641,6 +641,62 @@ namespace SyncDev.Gateway.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.RoomFileEntity", b =>
+                {
+                    b.Property<Guid>("RoomFileId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("room_file_id");
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasMaxLength(100000)
+                        .HasColumnType("character varying(100000)")
+                        .HasColumnName("content");
+
+                    b.Property<string>("Language")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("javascript")
+                        .HasColumnName("language");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)")
+                        .HasColumnName("path");
+
+                    b.Property<string>("RoomId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("room_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.HasKey("RoomFileId")
+                        .HasName("pk_room_files");
+
+                    b.HasIndex("RoomId", "Path")
+                        .IsUnique()
+                        .HasDatabaseName("room_files_room_id_path_uidx");
+
+                    b.ToTable("room_files", "core", t =>
+                        {
+                            t.HasCheckConstraint("ck_room_files_content_max", "char_length(content) <= 100000");
+
+                            t.HasCheckConstraint("ck_room_files_max_files_per_room", "(select count(*) from core.room_files rmf2 where rmf2.room_id = rmf.room_id) <= 20");
+
+                            t.HasCheckConstraint("ck_room_files_path_safe", "path !~ '^/' AND path !~ '\\.\\.'");
+                        });
+                });
+
             modelBuilder.Entity("SyncDev.Gateway.Data.Entities.RoomTestEntity", b =>
                 {
                     b.Property<string>("RoomId")
@@ -996,6 +1052,18 @@ namespace SyncDev.Gateway.Data.Migrations
                     b.Navigation("Room");
                 });
 
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.RoomFileEntity", b =>
+                {
+                    b.HasOne("SyncDev.Gateway.Data.Entities.RoomEntity", "Room")
+                        .WithMany("Files")
+                        .HasForeignKey("RoomId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_room_files_syncdev_rooms_room_id");
+
+                    b.Navigation("Room");
+                });
+
             modelBuilder.Entity("SyncDev.Gateway.Data.Entities.RoomTestEntity", b =>
                 {
                     b.HasOne("SyncDev.Gateway.Data.Entities.RoomEntity", "Room")
@@ -1053,6 +1121,8 @@ namespace SyncDev.Gateway.Data.Migrations
                     b.Navigation("Clients");
 
                     b.Navigation("Events");
+
+                    b.Navigation("Files");
 
                     b.Navigation("ReportShares");
 
