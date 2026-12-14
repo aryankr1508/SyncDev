@@ -20,6 +20,13 @@ service IntelligenceGrpc {
   rpc GetProposal (GetProposalRequest) returns (ProposalDetailsResponse);
   rpc UpdateProposalStatus (UpdateProposalStatusRequest) returns (OperationAck);
   rpc CompleteVerification (CompleteVerificationRequest) returns (OperationAck);
+  rpc CreatePat (CreatePatRequest) returns (CreatePatResponse);
+  rpc ListPats (WorkspaceScopeRequest) returns (ListPatsResponse);
+  rpc RevokePat (RevokePatRequest) returns (OperationAck);
+  rpc ListMcpAllowlist (WorkspaceScopeRequest) returns (ListMcpAllowlistResponse);
+  rpc UpsertMcpAllowlist (UpsertMcpAllowlistRequest) returns (McpAllowlistSummary);
+  rpc DeleteMcpAllowlist (DeleteMcpAllowlistRequest) returns (OperationAck);
+  rpc InvokeRemoteMcpTool (InvokeRemoteMcpToolRequest) returns (InvokeRemoteMcpToolResponse);
 }
 
 message CopilotChatRequest {
@@ -269,4 +276,80 @@ message AiRunStatusResponse {
 message OperationAck {
   bool ok = 1;
   string message = 2;
+}
+
+message CreatePatRequest {
+  string workspace_id = 1;
+  string owner_user_id = 2;
+  string name = 3;
+  repeated string scopes = 4;
+  int32 lifetime_days = 5;
+}
+
+message CreatePatResponse {
+  string pat_id = 1;
+  string token = 2;
+  string token_prefix = 3;
+  string expires_at_utc = 4;
+}
+
+message PatSummary {
+  string pat_id = 1;
+  string name = 2;
+  string token_prefix = 3;
+  repeated string scopes = 4;
+  string expires_at_utc = 5;
+  string last_used_at_utc = 6;
+  bool revoked = 7;
+  string created_at_utc = 8;
+}
+
+message ListPatsResponse {
+  repeated PatSummary tokens = 1;
+}
+
+message RevokePatRequest {
+  string workspace_id = 1;
+  string pat_id = 2;
+}
+
+message McpAllowlistSummary {
+  string server_id = 1;
+  string name = 2;
+  string base_url = 3;
+  string auth_mode = 4;
+  bool enabled = 5;
+  string created_at_utc = 6;
+}
+
+message ListMcpAllowlistResponse {
+  repeated McpAllowlistSummary servers = 1;
+}
+
+message UpsertMcpAllowlistRequest {
+  string workspace_id = 1;
+  string name = 2;
+  string base_url = 3;
+  string auth_mode = 4;
+  bool enabled = 5;
+}
+
+message DeleteMcpAllowlistRequest {
+  string workspace_id = 1;
+  string server_id = 2;
+}
+
+message InvokeRemoteMcpToolRequest {
+  string workspace_id = 1;
+  string server_name_or_id = 2;
+  string method = 3; // tools/list | tools/call
+  string tool_name = 4;
+  string arguments_json = 5;
+  bool approved = 6;
+}
+
+message InvokeRemoteMcpToolResponse {
+  bool ok = 1;
+  string result_json = 2;
+  string error = 3;
 }

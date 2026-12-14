@@ -1,6 +1,8 @@
+using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.EntityFrameworkCore;
+using SyncDev.Contracts.Knowledge.V1;
 using SyncDev.Intelligence.Data;
 using SyncDev.Intelligence.Security;
 using SyncDev.Intelligence.Services;
@@ -23,6 +25,20 @@ builder.Services.AddHttpClient("ai-provider", client =>
 builder.Services.AddScoped<IProviderAdapter, DefaultProviderAdapter>();
 builder.Services.AddScoped<ModelRouterService>();
 builder.Services.AddScoped<PatTokenService>();
+builder.Services.AddScoped<IMcpRoomBridge, GatewayMcpRoomBridge>();
+builder.Services.AddScoped<McpServerService>();
+builder.Services.AddScoped<McpClientService>();
+builder.Services.AddHttpClient("syncdev-gateway-internal", client =>
+{
+    var gatewayUrl = builder.Configuration["Services:GatewayUrl"] ?? "http://syncdev-gateway";
+    client.BaseAddress = new Uri(gatewayUrl);
+    client.Timeout = TimeSpan.FromSeconds(45);
+});
+builder.Services.AddGrpcClient<KnowledgeGrpc.KnowledgeGrpcClient>(options =>
+{
+    var knowledgeUrl = builder.Configuration["Services:KnowledgeGrpcUrl"] ?? "http://syncdev-knowledge";
+    options.Address = new Uri(knowledgeUrl);
+});
 builder.Services.AddScoped<IAiRunWorkflow, CopilotAgentWorkflow>();
 builder.Services.AddScoped<IAiRunWorkflow, FixVerifyWorkflow>();
 builder.Services.AddScoped<IAiRunWorkflow, EvidencePanelWorkflow>();
@@ -93,9 +109,16 @@ app.MapGrpcService<IntelligenceGrpcService>();
 app.MapGet("/mcp", () => Results.Ok(new
 {
     service = "SyncDev.Intelligence",
-    mcp = "phase5-ready",
+    mcp = "phase8-ready",
     status = "ready",
 }));
+app.MapPost("/mcp", async (HttpContext ctx, McpServerService mcp, CancellationToken ct) =>
+{
+    using var doc = await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ct);
+    var pat = ctx.Request.Headers["X-SyncDev-Pat"].FirstOrDefault();
+    var result = await mcp.HandleJsonRpcAsync(pat, doc.RootElement, ct);
+    return Results.Ok(result);
+});
 app.MapSyncDevDefaultEndpoints();
 
 app.Run();

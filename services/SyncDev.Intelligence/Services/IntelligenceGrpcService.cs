@@ -24,6 +24,8 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
     private readonly SsrfUrlGuard _ssrfGuard;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<IntelligenceGrpcService> _logger;
+    private readonly PatTokenService? _pats;
+    private readonly McpClientService? _mcpClient;
 
     public IntelligenceGrpcService(
         IntelligenceDbContext db,
@@ -32,7 +34,9 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         ApiKeyProtector protector,
         SsrfUrlGuard ssrfGuard,
         TimeProvider timeProvider,
-        ILogger<IntelligenceGrpcService> logger)
+        ILogger<IntelligenceGrpcService> logger,
+        PatTokenService? pats = null,
+        McpClientService? mcpClient = null)
     {
         _db = db;
         _router = router;
@@ -41,6 +45,8 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         _ssrfGuard = ssrfGuard;
         _timeProvider = timeProvider;
         _logger = logger;
+        _pats = pats;
+        _mcpClient = mcpClient;
     }
 
     private static bool TryValidateGatewayServiceToken(HttpContext? httpContext, ILogger logger, out string? error)
@@ -1168,5 +1174,170 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
         }
 
         return list;
+    }
+
+    public override async Task<CreatePatResponse> CreatePat(CreatePatRequest request, ServerCallContext context)
+    {
+        var pats = _pats ?? new PatTokenService(_db, _timeProvider);
+        try
+        {
+            var days = request.LifetimeDays <= 0 ? 30 : request.LifetimeDays;
+            var created = await pats.CreateAsync(
+                request.WorkspaceId,
+                request.OwnerUserId,
+                request.Name,
+                request.Scopes,
+                TimeSpan.FromDays(days),
+                context.CancellationToken);
+            return new CreatePatResponse
+            {
+                PatId = created.PatId.ToString(),
+                Token = created.Token,
+                TokenPrefix = created.TokenPrefix,
+                ExpiresAtUtc = created.ExpiresAt.ToString("O"),
+            };
+        }
+        catch (ArgumentException ex)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message));
+        }
+    }
+
+    public override async Task<ListPatsResponse> ListPats(WorkspaceScopeRequest request, ServerCallContext context)
+    {
+        var rows = await _db.PatTokens
+            .AsNoTracking()
+            .Where(x => x.WorkspaceId == request.WorkspaceId)
+            .OrderByDescending(x => x.CreatedAt)
+            .ToListAsync(context.CancellationToken);
+        var resp = new ListPatsResponse();
+        foreach (var row in rows)
+        {
+            var summary = new PatSummary
+            {
+                PatId = row.PatId.ToString(),
+                Name = row.Name,
+                TokenPrefix = row.TokenPrefix,
+                ExpiresAtUtc = row.ExpiresAt.ToString("O"),
+                LastUsedAtUtc = row.LastUsedAt?.ToString("O") ?? string.Empty,
+                Revoked = row.RevokedAt.HasValue,
+                CreatedAtUtc = row.CreatedAt.ToString("O"),
+            };
+            try
+            {
+                var scopes = JsonSerializer.Deserialize<List<string>>(row.ScopesJson) ?? [];
+                summary.Scopes.AddRange(scopes);
+            }
+            catch (JsonException)
+            {
+            }
+            resp.Tokens.Add(summary);
+        }
+
+        return resp;
+    }
+
+    public override async Task<OperationAck> RevokePat(RevokePatRequest request, ServerCallContext context)
+    {
+        if (!Guid.TryParse(request.PatId, out var patId))
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid pat_id."));
+        }
+
+        var pats = _pats ?? new PatTokenService(_db, _timeProvider);
+        var ok = await pats.RevokeAsync(patId, request.WorkspaceId, context.CancellationToken);
+        return new OperationAck { Ok = ok, Message = ok ? "Revoked" : "Not found" };
+    }
+
+    public override async Task<ListMcpAllowlistResponse> ListMcpAllowlist(WorkspaceScopeRequest request, ServerCallContext context)
+    {
+        var rows = await _db.McpServers
+            .AsNoTracking()
+            .Where(x => x.WorkspaceId == request.WorkspaceId)
+            .OrderBy(x => x.Name)
+            .ToListAsync(context.CancellationToken);
+        var resp = new ListMcpAllowlistResponse();
+        foreach (var r in rows)
+        {
+            resp.Servers.Add(new McpAllowlistSummary
+            {
+                ServerId = r.McpServerId.ToString(),
+                Name = r.Name,
+                BaseUrl = r.BaseUrl,
+                AuthMode = r.ApprovedBy,
+                Enabled = true,
+                CreatedAtUtc = r.CreatedAt.ToString("O"),
+            });
+        }
+        return resp;
+    }
+
+    public override async Task<McpAllowlistSummary> UpsertMcpAllowlist(UpsertMcpAllowlistRequest request, ServerCallContext context)
+    {
+        if (_mcpClient is null)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, "McpClientService is not configured."));
+        }
+
+        try
+        {
+            var row = await _mcpClient.UpsertAllowlistAsync(
+                request.WorkspaceId,
+                request.Name,
+                request.BaseUrl,
+                request.AuthMode,
+                context.CancellationToken);
+            return new McpAllowlistSummary
+            {
+                ServerId = row.McpServerId.ToString(),
+                Name = row.Name,
+                BaseUrl = row.BaseUrl,
+                AuthMode = row.ApprovedBy,
+                Enabled = true,
+                CreatedAtUtc = row.CreatedAt.ToString("O"),
+            };
+        }
+        catch (ArgumentException ex)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message));
+        }
+        catch (InvalidOperationException ex)
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, ex.Message));
+        }
+    }
+
+    public override async Task<OperationAck> DeleteMcpAllowlist(DeleteMcpAllowlistRequest request, ServerCallContext context)
+    {
+        if (_mcpClient is null || !Guid.TryParse(request.ServerId, out var sid))
+        {
+            throw new RpcException(new Status(StatusCode.InvalidArgument, "Invalid server_id."));
+        }
+
+        var ok = await _mcpClient.DeleteAllowlistAsync(request.WorkspaceId, sid, context.CancellationToken);
+        return new OperationAck { Ok = ok, Message = ok ? "Deleted" : "Not found" };
+    }
+
+    public override async Task<InvokeRemoteMcpToolResponse> InvokeRemoteMcpTool(InvokeRemoteMcpToolRequest request, ServerCallContext context)
+    {
+        if (_mcpClient is null)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, "McpClientService is not configured."));
+        }
+
+        var (ok, resultJson, error) = await _mcpClient.InvokeRemoteAsync(
+            request.WorkspaceId,
+            request.ServerNameOrId,
+            request.Method,
+            request.ToolName,
+            request.ArgumentsJson,
+            request.Approved,
+            context.CancellationToken);
+        return new InvokeRemoteMcpToolResponse
+        {
+            Ok = ok,
+            ResultJson = resultJson,
+            Error = error ?? string.Empty,
+        };
     }
 }

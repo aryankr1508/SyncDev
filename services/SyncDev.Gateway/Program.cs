@@ -24,6 +24,12 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddSyncDevServiceDefaults();
 builder.Services.AddSyncDevMessaging(builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddHttpClient("syncdev-intelligence-mcp", client =>
+{
+    var intelUrl = builder.Configuration["Services:IntelligenceGrpcUrl"] ?? "http://syncdev-intelligence";
+    client.BaseAddress = new Uri(intelUrl);
+    client.Timeout = TimeSpan.FromSeconds(45);
+});
 
 // Always register CoreDbContext and fail fast if ConnectionStrings:syncdev is missing at runtime.
 builder.Services.AddDbContext<CoreDbContext>((sp, options) =>
@@ -346,6 +352,34 @@ if (app.Environment.IsDevelopment())
 app.MapControllers();
 app.MapHub<RoomHub>(RoomHub.HubPath);
 app.MapSyncDevDefaultEndpoints();
+
+app.Map("/mcp", async (HttpContext ctx, IHttpClientFactory httpFactory, ServiceTokenService tokens, CancellationToken ct) =>
+{
+    if (!HttpMethods.IsGet(ctx.Request.Method) && !HttpMethods.IsPost(ctx.Request.Method))
+    {
+        return Results.StatusCode(StatusCodes.Status405MethodNotAllowed);
+    }
+
+    var client = httpFactory.CreateClient("syncdev-intelligence-mcp");
+    using var forward = new HttpRequestMessage(new HttpMethod(ctx.Request.Method), "/mcp");
+    forward.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", tokens.IssueToken("syncdev-intelligence"));
+    var auth = ctx.Request.Headers.Authorization.ToString();
+    if (auth.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase))
+    {
+        forward.Headers.TryAddWithoutValidation("X-SyncDev-Pat", auth["Bearer ".Length..].Trim());
+    }
+
+    if (HttpMethods.IsPost(ctx.Request.Method))
+    {
+        using var reader = new StreamReader(ctx.Request.Body);
+        var body = await reader.ReadToEndAsync(ct);
+        forward.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+    }
+
+    using var resp = await client.SendAsync(forward, ct);
+    var respText = await resp.Content.ReadAsStringAsync(ct);
+    return Results.Content(respText, resp.Content.Headers.ContentType?.ToString() ?? "application/json", statusCode: (int)resp.StatusCode);
+});
 
 // Never serve SPA index.html for unknown /api, /hubs, or /mcp routes.
 app.Map("/api/{**catchAll}", () => Results.NotFound());

@@ -4,6 +4,7 @@
     <Project Path="shared/SyncDev.Contracts/SyncDev.Contracts.csproj" />
     <Project Path="shared/SyncDev.Messaging/SyncDev.Messaging.csproj" />
     <Project Path="shared/SyncDev.ServiceDefaults/SyncDev.ServiceDefaults.csproj" />
+    <Project Path="shared/SyncDev.Client/SyncDev.Client.csproj" />
   </Folder>
   <Folder Name="/services/">
     <Project Path="services/SyncDev.Gateway/SyncDev.Gateway.csproj" />
@@ -16,6 +17,9 @@
     <Project Path="tests/SyncDev.UnitTests/SyncDev.UnitTests.csproj" />
     <Project Path="tests/SyncDev.Evals/SyncDev.Evals.csproj" />
     <Project Path="tests/SyncDev.IntegrationTests/SyncDev.IntegrationTests.csproj" />
+  </Folder>
+  <Folder Name="/samples/">
+    <Project Path="samples/AtsWebhookReceiver/AtsWebhookReceiver.csproj" />
   </Folder>
   <Project Path="SyncDev.AppHost/SyncDev.AppHost.csproj" />
 </Solution>
