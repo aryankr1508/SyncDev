@@ -28,7 +28,7 @@ builder.Services.AddSingleton<TotpService>();
 builder.Services.AddScoped<IEntitlementService, PlanCatalogEntitlementService>();
 builder.Services.AddHttpClient("syncdev-intelligence-mcp", client =>
 {
-    var intelUrl = builder.Configuration["Services:IntelligenceGrpcUrl"] ?? "http://syncdev-intelligence";
+    var intelUrl = builder.Configuration["Services:IntelligenceGrpcUrl"] ?? "https+http://syncdev-intelligence";
     client.BaseAddress = new Uri(intelUrl);
     client.Timeout = TimeSpan.FromSeconds(45);
 });
@@ -54,21 +54,21 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("syncde
     builder.EnrichNpgsqlDbContext<CoreDbContext>();
 }
 
-var executionAddress = builder.Configuration["Services:ExecutionUrl"] ?? "http://syncdev-execution";
+var executionAddress = builder.Configuration["Services:ExecutionUrl"] ?? "https+http://syncdev-execution";
 builder.Services.AddGrpcClient<ExecutionGrpc.ExecutionGrpcClient>(options =>
 {
     options.Address = new Uri(executionAddress);
 }).AddHttpMessageHandler(sp =>
     new ServiceJwtDelegatingHandler(sp.GetRequiredService<ServiceTokenService>(), "syncdev-execution"));
 
-var intelligenceAddress = builder.Configuration["Services:IntelligenceUrl"] ?? "http://syncdev-intelligence";
+var intelligenceAddress = builder.Configuration["Services:IntelligenceUrl"] ?? "https+http://syncdev-intelligence";
 builder.Services.AddGrpcClient<IntelligenceGrpc.IntelligenceGrpcClient>(options =>
 {
     options.Address = new Uri(intelligenceAddress);
 }).AddHttpMessageHandler(sp =>
     new ServiceJwtDelegatingHandler(sp.GetRequiredService<ServiceTokenService>(), "syncdev-intelligence"));
 
-var knowledgeAddress = builder.Configuration["Services:KnowledgeUrl"] ?? "http://syncdev-knowledge";
+var knowledgeAddress = builder.Configuration["Services:KnowledgeUrl"] ?? "https+http://syncdev-knowledge";
 builder.Services.AddGrpcClient<KnowledgeGrpc.KnowledgeGrpcClient>(options =>
 {
     options.Address = new Uri(knowledgeAddress);

@@ -30,13 +30,13 @@ builder.Services.AddScoped<McpServerService>();
 builder.Services.AddScoped<McpClientService>();
 builder.Services.AddHttpClient("syncdev-gateway-internal", client =>
 {
-    var gatewayUrl = builder.Configuration["Services:GatewayUrl"] ?? "http://syncdev-gateway";
+    var gatewayUrl = builder.Configuration["Services:GatewayUrl"] ?? "https+http://syncdev-gateway";
     client.BaseAddress = new Uri(gatewayUrl);
     client.Timeout = TimeSpan.FromSeconds(45);
 });
 builder.Services.AddGrpcClient<KnowledgeGrpc.KnowledgeGrpcClient>(options =>
 {
-    var knowledgeUrl = builder.Configuration["Services:KnowledgeGrpcUrl"] ?? "http://syncdev-knowledge";
+    var knowledgeUrl = builder.Configuration["Services:KnowledgeGrpcUrl"] ?? "https+http://syncdev-knowledge";
     options.Address = new Uri(knowledgeUrl);
 });
 builder.Services.AddScoped<IAiRunWorkflow, CopilotAgentWorkflow>();
