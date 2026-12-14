@@ -1,4 +1,5 @@
 import React, { useState, useRef, useCallback } from 'react';
+import { PROJECT_TEMPLATES, TEMPLATE_IDS } from '../session/templates';
 
 /**
  * FileTreePanel - An ARIA tree role component for file management
@@ -6,13 +7,17 @@ import React, { useState, useRef, useCallback } from 'react';
  * Uses nested <ul>/<li> structure with role="tree", role="treeitem", role="group"
  */
 const FileTreePanel = ({
+    files: controlledFiles,
     initialFiles = [],
+    activePath = '',
     onSelect,
     onCreate,
     onDelete,
+    onApplyTemplate,
     canEdit = true
 }) => {
-    const [files, setFiles] = useState(initialFiles);
+    const [internalFiles] = useState(initialFiles);
+    const files = Array.isArray(controlledFiles) ? controlledFiles : internalFiles;
     const treeRef = useRef(null);
 
     // Render a file tree item
@@ -26,13 +31,19 @@ const FileTreePanel = ({
                 key={file.path}
                 role="treeitem"
                 aria-level={depth}
+                aria-selected={file.path === activePath}
+                tabIndex={-1}
                 data-path={file.path}
                 onMouseDown={(e) => {
                     e.preventDefault();
                     onSelect?.(file.path);
                 }}
             >
-                <span style={{ paddingLeft: depth * 16, whiteSpace: 'nowrap' }}>
+                <span style={{
+                    paddingLeft: depth * 16,
+                    whiteSpace: 'nowrap',
+                    fontWeight: file.path === activePath ? 'bold' : 'normal'
+                }}>
                     {isDir ? 'Folder' : 'File'} {truncate(fileName)}
                 </span>
             </li>
@@ -126,6 +137,21 @@ const FileTreePanel = ({
                 </span>
                 <span>{files.length} {files.length !== 1 ? 'files' : 'file'}</span>
             </div>
+
+            {canEdit && onApplyTemplate && (
+                <div style={{ marginBottom: '8px', display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                    {TEMPLATE_IDS.map((id) => (
+                        <button
+                            key={id}
+                            type="button"
+                            onClick={() => onApplyTemplate(PROJECT_TEMPLATES[id])}
+                            style={{ fontSize: '11px', padding: '2px 6px', border: '1px solid #cbd5e1', borderRadius: '4px' }}
+                        >
+                            {PROJECT_TEMPLATES[id].path}
+                        </button>
+                    ))}
+                </div>
+            )}
 
             <ul
                 role="group"

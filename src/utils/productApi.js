@@ -276,3 +276,39 @@ export const verifyAiProposal = async (roomId, payload) =>
             body: JSON.stringify(payload),
         })
     );
+
+const postRoomSyncAction = async (payload) =>
+    parseJson(
+        await fetch('/api/room-sync', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(payload),
+        })
+    );
+
+export const listRoomFiles = async (roomId) =>
+    postRoomSyncAction({ action: 'list-files', roomId });
+
+export const getRoomFile = async (roomId, path) =>
+    postRoomSyncAction({ action: 'get-file', roomId, path });
+
+export const saveRoomFile = async ({ roomId, clientId, clientToken, path, fileContent, language }) =>
+    postRoomSyncAction({
+        action: 'save-file',
+        roomId,
+        clientId,
+        clientToken,
+        path,
+        fileContent,
+        language,
+    });
+
+export const deleteRoomFile = async ({ roomId, clientId, clientToken, path }) =>
+    postRoomSyncAction({
+        action: 'delete-file',
+        roomId,
+        clientId,
+        clientToken,
+        path,
+    });

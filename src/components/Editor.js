@@ -1,73 +1,108 @@
 import React, { useEffect, useRef } from 'react';
-import Codemirror from 'codemirror';
-import 'codemirror/lib/codemirror.css';
-import 'codemirror/theme/dracula.css';
-import 'codemirror/theme/material-darker.css';
-import 'codemirror/theme/monokai.css';
-import 'codemirror/theme/eclipse.css';
-import 'codemirror/theme/idea.css';
-import 'codemirror/theme/neo.css';
-import 'codemirror/theme/solarized.css';
-
-import 'codemirror/mode/javascript/javascript';
-import 'codemirror/mode/jsx/jsx';
-import 'codemirror/mode/xml/xml';
-import 'codemirror/mode/css/css';
-import 'codemirror/mode/htmlmixed/htmlmixed';
-import 'codemirror/mode/python/python';
-import 'codemirror/mode/clike/clike';
-import 'codemirror/mode/go/go';
-import 'codemirror/mode/rust/rust';
-import 'codemirror/mode/php/php';
-import 'codemirror/mode/ruby/ruby';
-import 'codemirror/mode/swift/swift';
-import 'codemirror/mode/sql/sql';
-import 'codemirror/mode/shell/shell';
-import 'codemirror/mode/markdown/markdown';
-import 'codemirror/mode/gfm/gfm';
-import 'codemirror/mode/yaml/yaml';
-import 'codemirror/mode/sass/sass';
-
-import 'codemirror/addon/edit/closetag';
-import 'codemirror/addon/edit/closebrackets';
-import 'codemirror/addon/edit/matchbrackets';
-import 'codemirror/addon/edit/matchtags';
-import 'codemirror/addon/selection/active-line';
-import 'codemirror/addon/display/placeholder';
-import 'codemirror/addon/comment/comment';
-import 'codemirror/addon/fold/foldcode';
-import 'codemirror/addon/fold/foldgutter';
-import 'codemirror/addon/fold/brace-fold';
-import 'codemirror/addon/fold/xml-fold';
-import 'codemirror/addon/fold/indent-fold';
-import 'codemirror/addon/fold/comment-fold';
-import 'codemirror/addon/fold/foldgutter.css';
-import 'codemirror/addon/search/searchcursor';
-import 'codemirror/addon/search/search';
-import 'codemirror/addon/search/match-highlighter';
-import 'codemirror/addon/dialog/dialog';
-import 'codemirror/addon/dialog/dialog.css';
-import 'codemirror/addon/hint/show-hint';
-import 'codemirror/addon/hint/javascript-hint';
-import 'codemirror/addon/hint/css-hint';
-import 'codemirror/addon/hint/html-hint';
-import 'codemirror/addon/hint/sql-hint';
-import 'codemirror/addon/hint/anyword-hint';
-import 'codemirror/addon/hint/show-hint.css';
+import { Compartment, EditorState } from '@codemirror/state';
+import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view';
+import { basicSetup } from 'codemirror';
+import { indentWithTab } from '@codemirror/commands';
+import { javascript } from '@codemirror/lang-javascript';
+import { python } from '@codemirror/lang-python';
+import { java } from '@codemirror/lang-java';
+import { cpp } from '@codemirror/lang-cpp';
+import { go } from '@codemirror/lang-go';
+import { rust } from '@codemirror/lang-rust';
+import { php } from '@codemirror/lang-php';
+import { sql } from '@codemirror/lang-sql';
+import { html } from '@codemirror/lang-html';
+import { css } from '@codemirror/lang-css';
+import { markdown } from '@codemirror/lang-markdown';
+import { yaml } from '@codemirror/lang-yaml';
+import { xml } from '@codemirror/lang-xml';
+import { oneDark } from '@codemirror/theme-one-dark';
 
 import ACTIONS from '../Actions';
-import { detectLanguage, LANGUAGE_MAP } from '../editor/languages';
+import { detectLanguage } from '../editor/languages';
 import { EDITOR_THEME_MAP } from '../editor/themes';
 
-const applyEditorThemeSurface = (editor, themeId) => {
+const getLanguageExtension = (languageId) => {
+    switch (languageId) {
+        case 'javascript':
+            return javascript();
+        case 'typescript':
+            return javascript({ typescript: true });
+        case 'jsx':
+            return javascript({ jsx: true });
+        case 'tsx':
+            return javascript({ jsx: true, typescript: true });
+        case 'json':
+            return javascript({ typescript: false });
+        case 'python':
+            return python();
+        case 'java':
+        case 'csharp':
+        case 'kotlin':
+            return java();
+        case 'c':
+        case 'cpp':
+            return cpp();
+        case 'go':
+            return go();
+        case 'rust':
+            return rust();
+        case 'php':
+            return php();
+        case 'sql':
+            return sql();
+        case 'html':
+            return html();
+        case 'css':
+        case 'scss':
+            return css();
+        case 'markdown':
+            return markdown();
+        case 'yaml':
+            return yaml();
+        case 'xml':
+            return xml();
+        default:
+            return [];
+    }
+};
+
+const buildSurfaceTheme = (themeId, fontSize) => {
     const theme = EDITOR_THEME_MAP[themeId] || EDITOR_THEME_MAP.dracula;
-    const editorElement = editor.getWrapperElement();
-    editorElement.style.setProperty('--editor-background', theme.background);
-    editorElement.style.setProperty('--editor-gutter', theme.gutter);
-    editorElement.style.setProperty('--editor-line-number', theme.lineNumber);
-    editorElement.style.setProperty('--editor-placeholder', theme.placeholder);
-    editorElement.style.setProperty('--editor-active-line', theme.activeLine);
-    editorElement.style.setProperty('--editor-cursor', theme.cursor);
+    const base = EditorView.theme(
+        {
+            '&': {
+                height: '100%',
+                minHeight: '100%',
+                fontSize: `${fontSize}px`,
+                backgroundColor: theme.background,
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+            },
+            '.cm-scroller': {
+                overflow: 'auto',
+                lineHeight: '1.6',
+            },
+            '.cm-gutters': {
+                backgroundColor: theme.gutter,
+                color: theme.lineNumber,
+                borderRight: 'none',
+            },
+            '.cm-activeLine, .cm-activeLineGutter': {
+                backgroundColor: theme.activeLine,
+            },
+            '.cm-cursor': {
+                borderLeftColor: theme.cursor,
+            },
+            '.cm-content': {
+                caretColor: theme.cursor,
+            },
+            '.cm-placeholder': {
+                color: theme.placeholder,
+            },
+        },
+        { dark: theme.appearance === 'dark' }
+    );
+    return theme.appearance === 'dark' ? [oneDark, base] : [base];
 };
 
 const Editor = ({
@@ -86,10 +121,19 @@ const Editor = ({
     onSave,
     readOnly = false,
 }) => {
-    const editorRef = useRef(null);
-    const textareaRef = useRef(null);
+    const hostRef = useRef(null);
+    const viewRef = useRef(null);
     const socketRef = useRef(socket);
     const languageRef = useRef(language);
+    const autoDetectRef = useRef(autoDetect);
+    const isRemoteUpdateRef = useRef(false);
+    const compartmentsRef = useRef({
+        language: new Compartment(),
+        theme: new Compartment(),
+        wrap: new Compartment(),
+        readOnly: new Compartment(),
+        placeholder: new Compartment(),
+    });
     const callbacksRef = useRef({
         onCodeChange,
         onCursorChange,
@@ -97,7 +141,6 @@ const Editor = ({
         onRevisionChange,
         onSave,
     });
-    const autoDetectRef = useRef(autoDetect);
     const initialOptionsRef = useRef({
         language,
         theme,
@@ -106,6 +149,7 @@ const Editor = ({
         placeholder,
         readOnly,
     });
+
     socketRef.current = socket;
     languageRef.current = language;
     autoDetectRef.current = autoDetect;
@@ -118,75 +162,19 @@ const Editor = ({
     };
 
     useEffect(() => {
+        if (!hostRef.current) return undefined;
+
         let detectionTimer;
-        let hintTimer;
-        const initialOptions = initialOptionsRef.current;
-        const initialTheme =
-            EDITOR_THEME_MAP[initialOptions.theme] ||
-            EDITOR_THEME_MAP.dracula;
-        const editor = Codemirror.fromTextArea(textareaRef.current, {
-            mode: LANGUAGE_MAP[initialOptions.language]?.mode,
-            theme: initialTheme.codeMirrorTheme,
-            autoCloseTags: true,
-            autoCloseBrackets: {
-                pairs: "()[]{}''\"\"``",
-                explode: '[]{}',
-            },
-            matchBrackets: true,
-            matchTags: { bothTags: true },
-            styleActiveLine: true,
-            highlightSelectionMatches: {
-                showToken: /\w/,
-                annotateScrollbar: true,
-            },
-            lineNumbers: true,
-            lineWrapping: initialOptions.wordWrap,
-            readOnly: initialOptions.readOnly ? 'nocursor' : false,
-            tabSize: 4,
-            indentUnit: 4,
-            indentWithTabs: false,
-            foldGutter: true,
-            gutters: ['CodeMirror-linenumbers', 'CodeMirror-foldgutter'],
-            showCursorWhenSelecting: true,
-            placeholder: initialOptions.placeholder,
-            extraKeys: {
-                'Ctrl-Space': 'autocomplete',
-                'Cmd-Space': 'autocomplete',
-                'Ctrl-/': 'toggleComment',
-                'Cmd-/': 'toggleComment',
-                'Ctrl-F': 'findPersistent',
-                'Cmd-F': 'findPersistent',
-                Tab: (instance) => {
-                    if (instance.somethingSelected()) {
-                        instance.indentSelection('add');
-                    } else {
-                        instance.execCommand('insertSoftTab');
-                    }
-                },
-                'Shift-Tab': 'indentLess',
-                'Ctrl-S': () => callbacksRef.current.onSave(),
-                'Cmd-S': () => callbacksRef.current.onSave(),
-            },
-        });
-        editorRef.current = editor;
+        const initial = initialOptionsRef.current;
+        const c = compartmentsRef.current;
 
-        const editorElement = editor.getWrapperElement();
-        editorElement.classList.add(
-            '!h-full',
-            '!min-h-full',
-            '!font-mono',
-            '!leading-relaxed',
-            '[&_.CodeMirror-gutters]:!border-r-0'
-        );
-        editorElement.style.fontSize = `${initialOptions.fontSize}px`;
-        applyEditorThemeSurface(editor, initialOptions.theme);
-
-        const reportCursor = () => {
-            const cursor = editor.getCursor();
-            callbacksRef.current.onCursorChange({
-                line: cursor.line + 1,
-                column: cursor.ch + 1,
-                selected: editor.getSelection().length,
+        const reportCursor = (state) => {
+            const sel = state.selection.main;
+            const line = state.doc.lineAt(sel.head);
+            callbacksRef.current.onCursorChange?.({
+                line: line.number,
+                column: sel.head - line.from + 1,
+                selected: Math.abs(sel.to - sel.from),
             });
         };
 
@@ -194,98 +182,100 @@ const Editor = ({
             if (!autoDetectRef.current) return;
             window.clearTimeout(detectionTimer);
             detectionTimer = window.setTimeout(() => {
-                callbacksRef.current.onLanguageDetected(detectLanguage(code));
+                callbacksRef.current.onLanguageDetected?.(detectLanguage(code));
             }, 450);
         };
 
-        editor.on('change', (instance, changes) => {
-            const code = instance.getValue();
-            const isLocal = changes.origin !== 'setValue';
-            const revision = isLocal
-                ? `${Date.now()}-${
-                      socketRef.current?.id || 'local'
-                  }-${Math.random().toString(36).slice(2, 8)}`
-                : '';
-            callbacksRef.current.onCodeChange(code, {
-                revision,
-                local: isLocal,
-            });
-            if (revision) callbacksRef.current.onRevisionChange(revision);
-            scheduleDetection(code);
+        const state = EditorState.create({
+            doc: '',
+            extensions: [
+                basicSetup,
+                keymap.of([
+                    indentWithTab,
+                    {
+                        key: 'Mod-s',
+                        run: () => {
+                            callbacksRef.current.onSave?.();
+                            return true;
+                        },
+                    },
+                ]),
+                EditorView.contentAttributes.of({
+                    'aria-label': 'Collaborative code editor',
+                }),
+                c.language.of(getLanguageExtension(initial.language)),
+                c.theme.of(buildSurfaceTheme(initial.theme, initial.fontSize)),
+                c.wrap.of(initial.wordWrap ? EditorView.lineWrapping : []),
+                c.readOnly.of(EditorState.readOnly.of(Boolean(initial.readOnly))),
+                c.placeholder.of(cmPlaceholder(initial.placeholder || '')),
+                EditorView.updateListener.of((update) => {
+                    if (update.selectionSet || update.docChanged) {
+                        reportCursor(update.state);
+                    }
+                    if (!update.docChanged) {
+                        return;
+                    }
+                    const code = update.state.doc.toString();
+                    const isLocal = !isRemoteUpdateRef.current;
+                    const revision = isLocal
+                        ? `${Date.now()}-${socketRef.current?.id || 'local'}-${Math.random().toString(36).slice(2, 8)}`
+                        : '';
+                    callbacksRef.current.onCodeChange?.(code, {
+                        revision,
+                        local: isLocal,
+                    });
+                    if (revision) {
+                        callbacksRef.current.onRevisionChange?.(revision);
+                    }
+                    scheduleDetection(code);
 
-            if (isLocal && socketRef.current?.connected) {
-                socketRef.current.emit(ACTIONS.CODE_CHANGE, {
-                    roomId,
-                    code,
-                    revision,
-                    language: languageRef.current,
-                    eventId: revision,
-                });
-            }
+                    if (isLocal && socketRef.current?.connected) {
+                        socketRef.current.emit(ACTIONS.CODE_CHANGE, {
+                            roomId,
+                            code,
+                            revision,
+                            language: languageRef.current,
+                            eventId: revision,
+                        });
+                    }
+                }),
+            ],
         });
 
-        editor.on('cursorActivity', reportCursor);
-        editor.on('inputRead', (instance, change) => {
-            const insertedText = change.text.join('');
-            if (
-                change.origin !== '+input' ||
-                !/[\w.$]$/.test(insertedText) ||
-                instance.state.completionActive
-            ) {
-                return;
-            }
-
-            window.clearTimeout(hintTimer);
-            hintTimer = window.setTimeout(() => {
-                const token = instance.getTokenAt(instance.getCursor());
-                if (token.string.length >= 2 || insertedText === '.') {
-                    instance.showHint({ completeSingle: false });
-                }
-            }, 280);
+        const view = new EditorView({
+            state,
+            parent: hostRef.current,
         });
-
-        reportCursor();
-        editor.focus();
+        viewRef.current = view;
+        reportCursor(view.state);
 
         return () => {
             window.clearTimeout(detectionTimer);
-            window.clearTimeout(hintTimer);
-            editor.toTextArea();
-            editorRef.current = null;
+            view.destroy();
+            viewRef.current = null;
         };
     }, [roomId]);
 
     useEffect(() => {
-        const editor = editorRef.current;
-        if (!editor) return;
-
-        editor.setOption('mode', LANGUAGE_MAP[language]?.mode);
-        editor.setOption(
-            'theme',
-            (EDITOR_THEME_MAP[theme] || EDITOR_THEME_MAP.dracula)
-                .codeMirrorTheme
-        );
-        applyEditorThemeSurface(editor, theme);
-        editor.setOption('lineWrapping', wordWrap);
-        editor.setOption('placeholder', placeholder);
-        editor.setOption('readOnly', readOnly ? 'nocursor' : false);
-        editor.getWrapperElement().style.fontSize = `${fontSize}px`;
-        editor.refresh();
+        const view = viewRef.current;
+        if (!view) return;
+        const c = compartmentsRef.current;
+        view.dispatch({
+            effects: [
+                c.language.reconfigure(getLanguageExtension(language)),
+                c.theme.reconfigure(buildSurfaceTheme(theme, fontSize)),
+                c.wrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
+                c.readOnly.reconfigure(EditorState.readOnly.of(Boolean(readOnly))),
+                c.placeholder.reconfigure(cmPlaceholder(placeholder || '')),
+            ],
+        });
 
         if (autoDetect) {
-            callbacksRef.current.onLanguageDetected(
-                detectLanguage(editor.getValue())
+            callbacksRef.current.onLanguageDetected?.(
+                detectLanguage(view.state.doc.toString())
             );
         }
-    }, [
-        autoDetect,
-        fontSize,
-        language,
-        placeholder,
-        readOnly,
-        theme,
-        wordWrap,
-    ]);
+    }, [autoDetect, fontSize, language, placeholder, readOnly, theme, wordWrap]);
 
     useEffect(() => {
         if (!socket) {
@@ -293,43 +283,44 @@ const Editor = ({
         }
 
         const handleCodeChange = ({ code, revision }) => {
-            if (
-                typeof code === 'string' &&
-                editorRef.current &&
-                code !== editorRef.current.getValue()
-            ) {
-                callbacksRef.current.onRevisionChange(revision || '');
-                const cursor = editorRef.current.getCursor();
-                editorRef.current.setValue(code);
-                editorRef.current.setCursor(cursor);
+            const view = viewRef.current;
+            if (typeof code !== 'string' || !view) return;
+            const current = view.state.doc.toString();
+            if (code === current) return;
+
+            callbacksRef.current.onRevisionChange?.(revision || '');
+            const head = Math.min(view.state.selection.main.head, code.length);
+            isRemoteUpdateRef.current = true;
+            try {
+                view.dispatch({
+                    changes: { from: 0, to: current.length, insert: code },
+                    selection: { anchor: head },
+                });
+            } finally {
+                isRemoteUpdateRef.current = false;
             }
         };
 
         socket.on(ACTIONS.CODE_CHANGE, handleCodeChange);
-
         return () => {
             socket.off(ACTIONS.CODE_CHANGE, handleCodeChange);
         };
     }, [socket]);
 
+    const resolvedTheme = EDITOR_THEME_MAP[theme] || EDITOR_THEME_MAP.dracula;
+
     return (
         <div className="relative h-full min-h-[440px] overflow-hidden lg:min-h-0">
-            <textarea
-                ref={textareaRef}
-                aria-label="Collaborative code editor"
-                defaultValue=""
-            />
+            <div ref={hostRef} className="h-full min-h-[440px] lg:min-h-0" />
             <div
                 className="pointer-events-none absolute inset-y-0 right-0 z-20 w-[116px] border-l"
                 style={{
                     borderColor:
-                        (EDITOR_THEME_MAP[theme] || EDITOR_THEME_MAP.dracula)
-                            .appearance === 'dark'
+                        resolvedTheme.appearance === 'dark'
                             ? 'rgba(255, 255, 255, 0.07)'
                             : 'rgba(15, 23, 42, 0.06)',
                     backgroundColor:
-                        (EDITOR_THEME_MAP[theme] || EDITOR_THEME_MAP.dracula)
-                            .appearance === 'dark'
+                        resolvedTheme.appearance === 'dark'
                             ? 'rgba(0, 0, 0, 0.035)'
                             : 'rgba(255, 255, 255, 0.18)',
                 }}
@@ -337,9 +328,7 @@ const Editor = ({
                 <span
                     className="absolute left-3 right-2 top-5 h-1 rounded-full bg-sync shadow-[0_0_10px_rgba(83,226,156,0.25)]"
                     style={{
-                        backgroundColor:
-                            (EDITOR_THEME_MAP[theme] || EDITOR_THEME_MAP.dracula)
-                                .preview,
+                        backgroundColor: resolvedTheme.preview,
                     }}
                 />
             </div>

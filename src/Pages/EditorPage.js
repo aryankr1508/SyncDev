@@ -5,6 +5,7 @@ import ACTIONS from '../Actions';
 import CopilotDrawer from '../components/CopilotDrawer';
 import Editor from '../components/Editor';
 import EditorStatusBar from '../components/EditorStatusBar';
+import FileTreePanel from '../components/FileTreePanel';
 import RoomSidebar from '../components/RoomSidebar';
 import WorkspaceHeader from '../components/WorkspaceHeader';
 import OutputPanel from '../components/OutputPanel';
@@ -28,7 +29,7 @@ import {
     getRememberedRoomSession,
 } from '../utils/roomSession';
 import { PREVIEW_LANGUAGES } from '../utils/codeRunner';
-import { applyAiProposal, assistCode } from '../utils/productApi';
+import { applyAiProposal, assistCode, deleteRoomFile, getRoomFile, listRoomFiles, saveRoomFile } from '../utils/productApi';
 import { useCodeExecution } from '../hooks/useCodeExecution';
 import { downloadSessionReport } from '../utils/sessionReport';
 
@@ -96,6 +97,104 @@ const EditorPage = () => {
             appTheme === 'light' && editorTheme.appearance === 'dark'
                 ? '0 18px 45px rgba(15, 23, 42, 0.16)'
                 : '0 10px 30px rgba(30, 55, 80, 0.07)',
+    };
+
+    const [filesOpen, setFilesOpen] = useState(false);
+    const [roomFiles, setRoomFiles] = useState([]);
+    const [activeFilePath, setActiveFilePath] = useState('');
+
+    const refreshFiles = async () => {
+        if (!roomId) return;
+        try {
+            const data = await listRoomFiles(roomId);
+            if (Array.isArray(data?.files)) {
+                setRoomFiles(data.files);
+            }
+        } catch {
+            // Room may not have files yet or offline
+        }
+    };
+
+    useEffect(() => {
+        refreshFiles();
+    }, [roomId]);
+
+    const handleSelectFile = async (path) => {
+        if (!roomId || !path) return;
+        try {
+            const file = await getRoomFile(roomId, path);
+            setActiveFilePath(file.path);
+            if (typeof file.content === 'string') {
+                codeRef.current = file.content;
+                setSource(file.content);
+                socket?.emit(ACTIONS.CODE_CHANGE, {
+                    roomId,
+                    code: file.content,
+                });
+            }
+        } catch (err) {
+            toast.error(err.message || 'Could not load file');
+        }
+    };
+
+    const handleCreateFile = async () => {
+        if (isReadOnly) return;
+        const path = window.prompt('Enter relative file path (e.g. src/helper.js):');
+        if (!path?.trim()) return;
+        try {
+            await saveRoomFile({
+                roomId,
+                clientId: socket?.id,
+                clientToken: roomSession?.clientToken,
+                path: path.trim(),
+                fileContent: codeRef.current || '',
+                language: effectiveLanguage || 'javascript',
+            });
+            setActiveFilePath(path.trim());
+            await refreshFiles();
+            toast.success(`Saved ${path.trim()}`);
+        } catch (err) {
+            toast.error(err.message || 'Could not save file');
+        }
+    };
+
+    const handleDeleteFile = async (path) => {
+        if (isReadOnly || !path) return;
+        try {
+            await deleteRoomFile({
+                roomId,
+                clientId: socket?.id,
+                clientToken: roomSession?.clientToken,
+                path,
+            });
+            if (activeFilePath === path) setActiveFilePath('');
+            await refreshFiles();
+            toast.success(`Deleted ${path}`);
+        } catch (err) {
+            toast.error(err.message || 'Could not delete file');
+        }
+    };
+
+    const handleApplyTemplate = async (template) => {
+        if (isReadOnly || !template) return;
+        try {
+            await saveRoomFile({
+                roomId,
+                clientId: socket?.id,
+                clientToken: roomSession?.clientToken,
+                path: template.path,
+                fileContent: template.content,
+                language: template.language,
+            });
+            setActiveFilePath(template.path);
+            codeRef.current = template.content;
+            setSource(template.content);
+            socket?.emit(ACTIONS.CODE_CHANGE, { roomId, code: template.content });
+            await refreshFiles();
+            toast.success(`Loaded template ${template.path}`);
+        } catch (err) {
+            toast.error(err.message || 'Could not apply template');
+        }
     };
 
     const toggleSessionPanel = (tab) => {
@@ -353,6 +452,34 @@ const EditorPage = () => {
                         currentRole={currentRole}
                         mode={session.mode}
                     />
+                    <div className="mx-3 mb-2 flex items-center justify-between gap-2 sm:mx-5">
+                        <button
+                            type="button"
+                            onClick={() => setFilesOpen((open) => !open)}
+                            aria-expanded={filesOpen}
+                            className="rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800/60"
+                        >
+                            {filesOpen ? 'Hide Files' : `Files (${roomFiles.length})`}
+                        </button>
+                        {activeFilePath && (
+                            <span className="truncate text-xs font-mono text-slate-500 dark:text-slate-400">
+                                {activeFilePath}
+                            </span>
+                        )}
+                    </div>
+                    {filesOpen && (
+                        <div className="mx-3 mb-3 sm:mx-5">
+                            <FileTreePanel
+                                files={roomFiles}
+                                activePath={activeFilePath}
+                                canEdit={!isReadOnly}
+                                onSelect={handleSelectFile}
+                                onCreate={handleCreateFile}
+                                onDelete={handleDeleteFile}
+                                onApplyTemplate={handleApplyTemplate}
+                            />
+                        </div>
+                    )}
                     {inlineEditOpen && (
                         <form
                             onSubmit={submitInlineEdit}
