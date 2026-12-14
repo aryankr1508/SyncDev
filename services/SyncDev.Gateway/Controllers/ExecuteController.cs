@@ -1,8 +1,10 @@
 using Grpc.Core;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 using SyncDev.Contracts.Execution.V1;
 using SyncDev.Domain.Primitives;
+using SyncDev.Gateway.Data;
 using SyncDev.Gateway.Services;
 
 namespace SyncDev.Gateway.Controllers;
@@ -32,13 +34,19 @@ public sealed class ExecuteController : ControllerBase
 
     private readonly ExecutionGrpc.ExecutionGrpcClient _executionClient;
     private readonly RoomSyncService _roomSync;
+    private readonly IEntitlementService? _entitlements;
+    private readonly CoreDbContext? _db;
 
     public ExecuteController(
         ExecutionGrpc.ExecutionGrpcClient executionClient,
-        RoomSyncService roomSync)
+        RoomSyncService roomSync,
+        IEntitlementService? entitlements = null,
+        CoreDbContext? db = null)
     {
         _executionClient = executionClient;
         _roomSync = roomSync;
+        _entitlements = entitlements;
+        _db = db;
     }
 
     [HttpPost]
@@ -93,6 +101,30 @@ public sealed class ExecuteController : ControllerBase
             return BadRequest(new { message = "Invalid execution request." });
         }
 
+        IDisposable? slotLease = null;
+        Guid? workspaceId = null;
+        if (_entitlements is not null && _db is not null && !string.IsNullOrWhiteSpace(normalizedRoomId))
+        {
+            workspaceId = await _db.Rooms.AsNoTracking()
+                .Where(r => r.RoomId == normalizedRoomId)
+                .Select(r => r.WorkspaceId)
+                .FirstOrDefaultAsync(cancellationToken);
+            if (workspaceId.HasValue)
+            {
+                var check = await _entitlements.CheckExecutionAllowedAsync(workspaceId.Value, cancellationToken);
+                if (!check.Allowed)
+                {
+                    return StatusCode(StatusCodes.Status429TooManyRequests, new { message = check.Reason });
+                }
+
+                slotLease = _entitlements.TryAcquireExecutionSlot(workspaceId.Value, check.Quota);
+                if (slotLease is null)
+                {
+                    return StatusCode(StatusCodes.Status429TooManyRequests, new { message = "Concurrent execution limit reached for workspace." });
+                }
+            }
+        }
+
         try
         {
             var reply = await _executionClient.RunAsync(
@@ -106,6 +138,11 @@ public sealed class ExecuteController : ControllerBase
                     TimeoutMs = timeout,
                 },
                 cancellationToken: cancellationToken);
+
+            if (_entitlements is not null && workspaceId.HasValue)
+            {
+                await _entitlements.RecordExecutionUsageAsync(workspaceId.Value, reply.DurationMs, isEvaluation: false, cancellationToken);
+            }
 
             return Ok(new
             {
@@ -145,6 +182,10 @@ public sealed class ExecuteController : ControllerBase
                     ? "The isolated execution service is temporarily unavailable."
                     : $"Execution service unavailable: {ex.Status.Detail}",
             });
+        }
+        finally
+        {
+            slotLease?.Dispose();
         }
     }
 }

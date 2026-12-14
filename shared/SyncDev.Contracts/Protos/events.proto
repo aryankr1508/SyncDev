@@ -14,6 +14,7 @@ message EventEnvelopeV1 {
   string correlation_id = 5;
   string trace_parent = 6;
   int64 occurred_at_unix_ms = 7;
+  string workspace_id = 8;
 
   oneof payload {
     RoomEventV1 room_event = 20;

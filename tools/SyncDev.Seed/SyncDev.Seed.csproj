@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>SyncDev.Seed</RootNamespace>
+    <AssemblyName>SyncDev.Seed</AssemblyName>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\services\SyncDev.Gateway\SyncDev.Gateway.csproj" />
+    <ProjectReference Include="..\..\shared\SyncDev.Domain.Primitives\SyncDev.Domain.Primitives.csproj" />
+  </ItemGroup>
+</Project>

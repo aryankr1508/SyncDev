@@ -9,20 +9,23 @@ public sealed class KnowledgeGrpcService : KnowledgeGrpc.KnowledgeGrpcBase
 {
     private readonly KnowledgeDbContext _db;
     private readonly HybridSearchService _search;
+    private readonly IKnowledgeSearch _querySearch;
 
     public KnowledgeGrpcService(
         KnowledgeDbContext db,
-        HybridSearchService search)
+        HybridSearchService search,
+        IKnowledgeSearch? querySearch = null)
     {
         _db = db;
         _search = search;
+        _querySearch = querySearch ?? search;
     }
 
     public override async Task<KnowledgeSearchResponse> Search(
         KnowledgeSearchRequest request,
         ServerCallContext context)
     {
-        var hits = await _search.SearchAsync(request, context.CancellationToken);
+        var hits = await _querySearch.SearchAsync(request, context.CancellationToken);
         var resp = new KnowledgeSearchResponse();
         resp.Hits.AddRange(hits);
         return resp;

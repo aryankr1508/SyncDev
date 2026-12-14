@@ -467,6 +467,7 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
             "replay-chapters",
             "tutor",
             "incident-writer",
+            "problem-generator",
         };
         var workflow = request.Workflow?.ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(workflow) || !validWorkflows.Contains(workflow))

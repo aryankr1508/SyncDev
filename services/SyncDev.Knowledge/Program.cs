@@ -12,7 +12,18 @@ builder.AddSyncDevServiceDefaults();
 builder.Services.AddSyncDevMessaging(builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<IKnowledgeEmbeddingService, OllamaKnowledgeEmbeddingService>();
+builder.Services.AddHttpClient("azure-ai-search", client => client.Timeout = TimeSpan.FromSeconds(15));
 builder.Services.AddScoped<HybridSearchService>();
+builder.Services.AddScoped<AzureAiSearchService>();
+builder.Services.AddScoped<IKnowledgeSearch>(sp =>
+{
+    var cfg = sp.GetRequiredService<IConfiguration>();
+    var provider = cfg["Knowledge:SearchProvider"];
+    var localOnly = cfg.GetValue<bool>("AI:LocalModelsOnly");
+    return !localOnly && string.Equals(provider, "AzureAiSearch", StringComparison.OrdinalIgnoreCase)
+        ? sp.GetRequiredService<AzureAiSearchService>()
+        : sp.GetRequiredService<HybridSearchService>();
+});
 
 builder.Services.AddDbContext<KnowledgeDbContext>((sp, options) =>
 {

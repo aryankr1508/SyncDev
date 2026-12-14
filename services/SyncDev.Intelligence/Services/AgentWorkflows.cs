@@ -736,3 +736,83 @@ public sealed class IncidentWriterWorkflow : IAiRunWorkflow
         await _db.SaveChangesAsync(cancellationToken);
     }
 }
+
+/// <summary>
+/// Phase 9 Problem Generator workflow: Generator -> Validator -> Critic.
+/// </summary>
+public sealed class ProblemGeneratorWorkflow : IAiRunWorkflow
+{
+    private readonly IntelligenceDbContext _db;
+    private readonly ModelRouterService _router;
+    private readonly TimeProvider _timeProvider;
+
+    public ProblemGeneratorWorkflow(IntelligenceDbContext db, ModelRouterService router, TimeProvider timeProvider)
+    {
+        _db = db;
+        _router = router;
+        _timeProvider = timeProvider;
+    }
+
+    public string Name => "problem-generator";
+
+    public async Task ExecuteAsync(AiRunEntity run, CancellationToken cancellationToken)
+    {
+        var input = AgentWorkflowSupport.ParseInput(run.InputJson);
+        var topic = AgentWorkflowSupport.GetStr(input, "topic", "arrays and hashing");
+        var difficulty = AgentWorkflowSupport.GetStr(input, "difficulty", "medium");
+        var language = AgentWorkflowSupport.GetStr(input, "language", "javascript");
+
+        var promptDef = PromptCatalog.Load("copilot-ask.v1");
+
+        // Step 1: Generator
+        var genPrompt = PromptCatalog.BuildUserPrompt(
+            $"Generate a {difficulty} coding interview problem about '{topic}' in {language}, including problem statement, starter code, and 3 sample test cases (input + expected output).",
+            language,
+            string.Empty,
+            null,
+            null);
+        var (genRes, _) = await _router.RouteAndCompleteAsync(
+            run.WorkspaceId, run.RoomId, "chat", "problem-generator", run.CallerRole,
+            promptDef.Version, promptDef.SystemPrompt, genPrompt, cancellationToken);
+        AgentWorkflowSupport.AccumulateUsage(run, genRes, promptDef.Version);
+        await AgentWorkflowSupport.AddStepAsync(_db, run, 1, "generator", "Generated problem draft", new { draft = genRes.Content }, _timeProvider, cancellationToken);
+
+        // Step 2: Validator
+        var valPrompt = PromptCatalog.BuildUserPrompt(
+            $"Validate the generated problem for unambiguous constraints, valid {language} starter signature, and deterministic test cases:\n{genRes.Content}",
+            language,
+            string.Empty,
+            null,
+            null);
+        var (valRes, _) = await _router.RouteAndCompleteAsync(
+            run.WorkspaceId, run.RoomId, "chat", "problem-generator", run.CallerRole,
+            promptDef.Version, promptDef.SystemPrompt, valPrompt, cancellationToken);
+        AgentWorkflowSupport.AccumulateUsage(run, valRes, promptDef.Version);
+        await AgentWorkflowSupport.AddStepAsync(_db, run, 2, "validator", "Validated constraints & tests", new { validation = valRes.Content }, _timeProvider, cancellationToken);
+
+        // Step 3: Critic
+        var criticPrompt = PromptCatalog.BuildUserPrompt(
+            $"Critique difficulty calibration ({difficulty}) and edge-case coverage, and produce final structured JSON summary:\n{valRes.Content}",
+            language,
+            string.Empty,
+            null,
+            null);
+        var (criticRes, _) = await _router.RouteAndCompleteAsync(
+            run.WorkspaceId, run.RoomId, "chat", "problem-generator", run.CallerRole,
+            promptDef.Version, promptDef.SystemPrompt, criticPrompt, cancellationToken);
+        AgentWorkflowSupport.AccumulateUsage(run, criticRes, promptDef.Version);
+
+        run.PropertiesJson = JsonSerializer.Serialize(new
+        {
+            topic,
+            difficulty,
+            language,
+            draft = genRes.Content,
+            validation = valRes.Content,
+            critique = criticRes.Content,
+        }, AgentWorkflowSupport.JsonOptions);
+
+        await AgentWorkflowSupport.AddStepAsync(_db, run, 3, "critic", "Reviewed difficulty & edge cases", new { critique = criticRes.Content }, _timeProvider, cancellationToken);
+        await _db.SaveChangesAsync(cancellationToken);
+    }
+}

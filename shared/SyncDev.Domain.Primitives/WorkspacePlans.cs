@@ -24,7 +24,12 @@ public sealed record PlanQuota(
     int MaxProblems,
     int MaxTestsPerRoom,
     bool AllowShareableReports,
-    bool AllowScorecards);
+    bool AllowScorecards,
+    int MaxConcurrentExecutions = 2,
+    int MaxDailyExecutionSeconds = 600,
+    int MaxDailyAiRuns = 50,
+    bool AllowByoKeys = false,
+    bool AllowAnalytics = false);
 
 public static class PlanCatalog
 {
@@ -53,11 +58,11 @@ public static class PlanCatalog
 
     public static PlanQuota GetQuota(WorkspacePlan plan) => plan switch
     {
-        WorkspacePlan.Pro => new PlanQuota("pro", 25, 100, SessionLimits.MaxTestsPerRoom, true, true),
-        WorkspacePlan.Team => new PlanQuota("team", 100, 500, SessionLimits.MaxTestsPerRoom, true, true),
-        WorkspacePlan.Enterprise => new PlanQuota("enterprise", 1000, 5000, SessionLimits.MaxTestsPerRoom, true, true),
-        WorkspacePlan.Platform => new PlanQuota("platform", 5000, 5000, SessionLimits.MaxTestsPerRoom, true, true),
-        _ => new PlanQuota("free", 10, 25, SessionLimits.MaxTestsPerRoom, true, true),
+        WorkspacePlan.Pro => new PlanQuota("pro", 25, 100, SessionLimits.MaxTestsPerRoom, true, true, 5, 3600, 300, true, true),
+        WorkspacePlan.Team => new PlanQuota("team", 100, 500, SessionLimits.MaxTestsPerRoom, true, true, 15, 18000, 2000, true, true),
+        WorkspacePlan.Enterprise => new PlanQuota("enterprise", 1000, 5000, SessionLimits.MaxTestsPerRoom, true, true, 50, 86400, 10000, true, true),
+        WorkspacePlan.Platform => new PlanQuota("platform", 5000, 5000, SessionLimits.MaxTestsPerRoom, true, true, 100, 200000, 50000, true, true),
+        _ => new PlanQuota("free", 10, 25, SessionLimits.MaxTestsPerRoom, true, true, 2, 600, 50, false, false),
     };
 
     public static bool CanManageWorkspace(string? role) =>

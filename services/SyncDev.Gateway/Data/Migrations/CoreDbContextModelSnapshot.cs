@@ -691,7 +691,6 @@ namespace SyncDev.Gateway.Data.Migrations
                         {
                             t.HasCheckConstraint("ck_room_files_content_max", "char_length(content) <= 100000");
 
-
                             t.HasCheckConstraint("ck_room_files_path_safe", "path !~ '^/' AND path !~ '\\.\\.'");
                         });
                 });
@@ -845,6 +844,98 @@ namespace SyncDev.Gateway.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.TrainingPathEntity", b =>
+                {
+                    b.Property<Guid>("TrainingPathId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("training_path_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by_user_id");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)")
+                        .HasColumnName("description");
+
+                    b.Property<string>("ProblemIdsJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("problem_ids_json");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("title");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("TrainingPathId")
+                        .HasName("pk_training_paths");
+
+                    b.HasIndex("WorkspaceId")
+                        .HasDatabaseName("training_paths_workspace_idx");
+
+                    b.ToTable("training_paths", "core");
+                });
+
+            modelBuilder.Entity("SyncDev.Gateway.Data.Entities.UsageMeterEntity", b =>
+                {
+                    b.Property<Guid>("UsageMeterId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("usage_meter_id");
+
+                    b.Property<int>("AiRunCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("ai_run_count");
+
+                    b.Property<string>("DateUtc")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("date_utc");
+
+                    b.Property<int>("EvaluationCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("evaluation_count");
+
+                    b.Property<int>("ExecutionCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("execution_count");
+
+                    b.Property<long>("ExecutionDurationMs")
+                        .HasColumnType("bigint")
+                        .HasColumnName("execution_duration_ms");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid>("WorkspaceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("UsageMeterId")
+                        .HasName("pk_usage_meters");
+
+                    b.HasIndex("WorkspaceId", "DateUtc")
+                        .IsUnique()
+                        .HasDatabaseName("usage_meters_ws_date_uidx");
+
+                    b.ToTable("usage_meters", "core");
+                });
+
             modelBuilder.Entity("SyncDev.Gateway.Data.Entities.UserEntity", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -883,6 +974,18 @@ namespace SyncDev.Gateway.Data.Migrations
                         .HasColumnType("character varying(256)")
                         .HasDefaultValue("")
                         .HasColumnName("provider_subject");
+
+                    b.Property<string>("RecoveryCodesHashJson")
+                        .HasColumnType("text")
+                        .HasColumnName("recovery_codes_hash_json");
+
+                    b.Property<bool>("TotpEnabled")
+                        .HasColumnType("boolean")
+                        .HasColumnName("totp_enabled");
+
+                    b.Property<string>("TotpSecretProtected")
+                        .HasColumnType("text")
+                        .HasColumnName("totp_secret_protected");
 
                     b.HasKey("UserId")
                         .HasName("pk_users");

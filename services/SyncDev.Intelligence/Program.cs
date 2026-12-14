@@ -46,6 +46,7 @@ builder.Services.AddScoped<IAiRunWorkflow, InterviewerCopilotWorkflow>();
 builder.Services.AddScoped<IAiRunWorkflow, ReplayChaptersWorkflow>();
 builder.Services.AddScoped<IAiRunWorkflow, TutorWorkflow>();
 builder.Services.AddScoped<IAiRunWorkflow, IncidentWriterWorkflow>();
+builder.Services.AddScoped<IAiRunWorkflow, ProblemGeneratorWorkflow>();
 builder.Services.AddHostedService<AiRunWorker>();
 
 builder.Services.AddDbContext<IntelligenceDbContext>((sp, options) =>

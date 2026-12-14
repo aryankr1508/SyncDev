@@ -7,6 +7,9 @@ public sealed class UserEntity
     public string DisplayName { get; set; } = string.Empty;
     public string Provider { get; set; } = "dev";
     public string ProviderSubject { get; set; } = string.Empty;
+    public bool TotpEnabled { get; set; }
+    public string? TotpSecretProtected { get; set; }
+    public string? RecoveryCodesHashJson { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
 
     public ICollection<WorkspaceMemberEntity> Memberships { get; } = [];

@@ -910,6 +910,7 @@
         "dependencies": {
           "Aspire.Npgsql.EntityFrameworkCore.PostgreSQL": "[17.0.1, )",
           "EFCore.NamingConventions": "[10.0.1, )",
+          "Microsoft.AspNetCore.DataProtection.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "SyncDev.Contracts": "[1.0.0, )",
           "SyncDev.Messaging": "[1.0.0, )",
@@ -959,6 +960,13 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
           "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.16, )",
           "SyncDev.Contracts": "[1.0.0, )"
+        }
+      },
+      "syncdev.seed": {
+        "type": "Project",
+        "dependencies": {
+          "SyncDev.Domain.Primitives": "[1.0.0, )",
+          "SyncDev.Gateway": "[1.0.0, )"
         }
       },
       "syncdev.servicedefaults": {

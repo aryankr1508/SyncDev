@@ -24,6 +24,8 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddSyncDevServiceDefaults();
 builder.Services.AddSyncDevMessaging(builder.Configuration);
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<TotpService>();
+builder.Services.AddScoped<IEntitlementService, PlanCatalogEntitlementService>();
 builder.Services.AddHttpClient("syncdev-intelligence-mcp", client =>
 {
     var intelUrl = builder.Configuration["Services:IntelligenceGrpcUrl"] ?? "http://syncdev-intelligence";
@@ -316,6 +318,26 @@ app.UseDefaultFiles();
 app.UseStaticFiles();
 
 app.UseMiddleware<CorrelationIdMiddleware>();
+app.Use(async (context, next) =>
+{
+    var maintenance = context.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("Maintenance:ReadOnly");
+    if (maintenance && (HttpMethods.IsPost(context.Request.Method)
+        || HttpMethods.IsPut(context.Request.Method)
+        || HttpMethods.IsPatch(context.Request.Method)
+        || HttpMethods.IsDelete(context.Request.Method)))
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        await context.Response.WriteAsJsonAsync(new
+        {
+            errorCode = "MAINTENANCE_READ_ONLY",
+            message = "Service is temporarily in read-only maintenance mode.",
+            correlationId = context.TraceIdentifier,
+        });
+        return;
+    }
+
+    await next();
+});
 app.UseExceptionHandler();
 app.UseRateLimiter();
 app.UseAuthentication();

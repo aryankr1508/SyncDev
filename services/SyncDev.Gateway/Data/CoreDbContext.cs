@@ -31,6 +31,8 @@ public sealed class CoreDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ReportShareEntity> ReportShares => Set<ReportShareEntity>();
     public DbSet<RoomFileEntity> RoomFiles => Set<RoomFileEntity>();
     public DbSet<AuditLogEntity> AuditLogs => Set<AuditLogEntity>();
+    public DbSet<TrainingPathEntity> TrainingPaths => Set<TrainingPathEntity>();
+    public DbSet<UsageMeterEntity> UsageMeters => Set<UsageMeterEntity>();
     public DbSet<DataProtectionKey> DataProtectionKeys => Set<DataProtectionKey>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -363,6 +365,24 @@ public sealed class CoreDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(x => x.CorrelationId).HasMaxLength(128).HasDefaultValue(string.Empty);
             entity.Property(x => x.Detail).HasMaxLength(1000).HasDefaultValue(string.Empty);
             entity.HasIndex(x => new { x.EventType, x.CreatedAt }).HasDatabaseName("audit_logs_type_created_idx");
+        });
+
+        modelBuilder.Entity<TrainingPathEntity>(entity =>
+        {
+            entity.ToTable("training_paths");
+            entity.HasKey(x => x.TrainingPathId);
+            entity.Property(x => x.Title).HasMaxLength(120);
+            entity.Property(x => x.Description).HasMaxLength(2000);
+            entity.HasIndex(x => x.WorkspaceId).HasDatabaseName("training_paths_workspace_idx");
+            entity.HasQueryFilter(x => _tenantAccessor == null || (_tenantAccessor.CurrentWorkspaceId != null && x.WorkspaceId == _tenantAccessor.CurrentWorkspaceId));
+        });
+
+        modelBuilder.Entity<UsageMeterEntity>(entity =>
+        {
+            entity.ToTable("usage_meters");
+            entity.HasKey(x => x.UsageMeterId);
+            entity.Property(x => x.DateUtc).HasMaxLength(16);
+            entity.HasIndex(x => new { x.WorkspaceId, x.DateUtc }).IsUnique().HasDatabaseName("usage_meters_ws_date_uidx");
         });
 
         modelBuilder.Entity<DataProtectionKey>(entity =>

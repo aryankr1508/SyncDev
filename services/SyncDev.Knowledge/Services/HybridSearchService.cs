@@ -11,7 +11,7 @@ using SyncDev.Knowledge.Data.Entities;
 
 namespace SyncDev.Knowledge.Services;
 
-public sealed class HybridSearchService
+public sealed class HybridSearchService : IKnowledgeSearch
 {
     private const double RrfConstantK = 60.0;
 

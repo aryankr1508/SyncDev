@@ -20,6 +20,7 @@
   </Folder>
   <Folder Name="/samples/">
     <Project Path="samples/AtsWebhookReceiver/AtsWebhookReceiver.csproj" />
+    <Project Path="tools/SyncDev.Seed/SyncDev.Seed.csproj" />
   </Folder>
   <Project Path="SyncDev.AppHost/SyncDev.AppHost.csproj" />
 </Solution>
