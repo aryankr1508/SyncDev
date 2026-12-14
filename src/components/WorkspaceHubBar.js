@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
+import AdminDashboardPanel from './AdminDashboardPanel';
 import {
     createProblem,
     deleteKnowledgeDoc,
@@ -331,6 +332,15 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                 >
                                     Knowledge ({knowledgeDocs.length})
                                 </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setHubTab('admin')}
+                                    className={`flex-1 rounded-md px-2 py-1 text-[11px] font-bold ${
+                                        hubTab === 'admin' ? 'mode-chip' : 'text-slate-500'
+                                    }`}
+                                >
+                                    Admin
+                                </button>
                             </div>
 
                             {hubTab === 'problems' ? (
@@ -421,7 +431,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                 </button>
                             </form>
                             </>
-                            ) : (
+                            ) : hubTab === 'knowledge' ? (
                             <div className="space-y-3">
                                 <div className="flex items-center justify-between gap-2">
                                     <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
@@ -546,6 +556,8 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                     </div>
                                 </form>
                             </div>
+                            ) : (
+                            <AdminDashboardPanel workspaceId={selectedWorkspaceId} />
                             )}
                         </div>
                     )}
