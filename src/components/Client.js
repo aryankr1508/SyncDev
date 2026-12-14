@@ -1,5 +1,21 @@
 import React from 'react';
-import Avatar from 'react-avatar';
+
+const AVATAR_COLORS = ['#0ea5e9', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#6366f1'];
+
+const getInitials = (name = '') => {
+    const parts = String(name).trim().split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return '?';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+};
+
+const getAvatarColor = (name = '') => {
+    let hash = 0;
+    for (let i = 0; i < name.length; i++) {
+        hash = (hash * 31 + name.charCodeAt(i)) | 0;
+    }
+    return AVATAR_COLORS[Math.abs(hash) % AVATAR_COLORS.length];
+};
 
 const Client = ({
     username,
@@ -10,7 +26,13 @@ const Client = ({
 }) => (
     <div className="group flex min-w-0 items-center gap-3 rounded-xl border border-transparent px-1 py-2.5 transition duration-200 hover:border-slate-200 hover:bg-slate-50 dark:hover:border-white/[0.06] dark:hover:bg-white/[0.035]">
         <div className="relative shrink-0">
-            <Avatar name={username} size={36} round="12px" textSizeRatio={2.2} />
+            <div
+                aria-hidden="true"
+                style={{ backgroundColor: getAvatarColor(username) }}
+                className="flex h-9 w-9 items-center justify-center rounded-[12px] text-xs font-bold text-white"
+            >
+                {getInitials(username)}
+            </div>
             <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-sync shadow-[0_0_8px_rgba(74,237,136,0.75)] dark:border-[#080c20]" />
         </div>
         <div className="min-w-0 flex-1">

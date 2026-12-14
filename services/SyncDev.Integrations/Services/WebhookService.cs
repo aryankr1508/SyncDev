@@ -35,19 +35,22 @@ public sealed class WebhookService
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly TimeProvider _time;
     private readonly ILogger<WebhookService> _logger;
+    private readonly bool _allowLocalhostTargets;
 
     public WebhookService(
         IntegrationsDbContext db,
         IDataProtectionProvider dataProtection,
         IHttpClientFactory httpClientFactory,
         TimeProvider time,
-        ILogger<WebhookService> logger)
+        ILogger<WebhookService> logger,
+        IHostEnvironment? env = null)
     {
         _db = db;
         _protector = dataProtection.CreateProtector(ProtectorPurpose);
         _httpClientFactory = httpClientFactory;
         _time = time;
         _logger = logger;
+        _allowLocalhostTargets = env?.IsDevelopment() == true;
     }
 
     public static string ComputeSignatureHeader(string secret, string payloadJson)
@@ -199,6 +202,14 @@ public sealed class WebhookService
             delivery.AttemptCount++;
             try
             {
+                if (!Uri.TryCreate(sub.TargetUrl, UriKind.Absolute, out var targetUri)
+                    || (!_allowLocalhostTargets && await IsDisallowedTargetAsync(targetUri, ct)))
+                {
+                    delivery.Status = "dead_letter";
+                    delivery.LastError = "Webhook target blocked by SSRF policy.";
+                    continue;
+                }
+
                 var secret = _protector.Unprotect(sub.ProtectedSecret);
                 var sig = ComputeSignatureHeader(secret, delivery.PayloadJson);
 

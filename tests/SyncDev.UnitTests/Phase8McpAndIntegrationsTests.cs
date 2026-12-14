@@ -144,12 +144,17 @@ public sealed class Phase8McpAndIntegrationsTests
         await using var db = new IntegrationsDbContext(opts);
         var dp = DataProtectionProvider.Create("SyncDev.Tests");
         using var httpFactory = new StubHttpClientFactory(new StubHttpMessageHandler(HttpStatusCode.InternalServerError));
+        var devEnv = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment
+        {
+            EnvironmentName = Microsoft.Extensions.Hosting.Environments.Development,
+        };
         var svc = new WebhookService(
             db,
             dp,
             httpFactory,
             TimeProvider.System,
-            NullLogger<WebhookService>.Instance);
+            NullLogger<WebhookService>.Instance,
+            devEnv);
 
         await svc.CreateSubscriptionAsync("ws-1", "http://localhost:5099/webhooks/syncdev", ["room.closed"], allowLocalhost: true, CancellationToken.None);
         var queued = await svc.EnqueueEventAsync("ws-1", "room.closed", new { roomId = "r-1" }, CancellationToken.None);

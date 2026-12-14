@@ -43,6 +43,11 @@ public sealed class TotpController : ControllerBase
         var user = await _db.Users.FirstOrDefaultAsync(u => u.UserId == userId.Value, ct);
         if (user is null) return NotFound();
 
+        if (user.TotpEnabled)
+        {
+            return Conflict(new { message = "TOTP is already enabled. Disable it with a valid code before re-enrolling." });
+        }
+
         var secret = TotpService.GenerateBase32Secret();
         var (codes, hashedJson) = TotpService.GenerateRecoveryCodes();
         user.TotpSecretProtected = _protector.Protect(secret);
@@ -100,13 +105,30 @@ public sealed class TotpController : ControllerBase
     }
 
     [HttpPost("disable")]
-    public async Task<IActionResult> Disable(CancellationToken ct)
+    [EnableRateLimiting(RoomSyncController.ActionRateLimitPolicy)]
+    public async Task<IActionResult> Disable([FromBody] TotpCodeRequest? request, CancellationToken ct)
     {
         var userId = WorkspaceContextService.TryGetUserId(User);
         if (userId is null) return Unauthorized();
 
         var user = await _db.Users.FirstOrDefaultAsync(u => u.UserId == userId.Value, ct);
         if (user is null) return NotFound();
+
+        if (user.TotpEnabled)
+        {
+            if (string.IsNullOrWhiteSpace(user.TotpSecretProtected) || string.IsNullOrWhiteSpace(request?.Code))
+            {
+                return Unauthorized(new { message = "Valid TOTP or recovery code is required to disable 2FA." });
+            }
+
+            var secret = _protector.Unprotect(user.TotpSecretProtected);
+            var validTotp = _totp.VerifyCode(secret, request.Code);
+            var validRecovery = !validTotp && TotpService.TryConsumeRecoveryCode(user.RecoveryCodesHashJson, request.Code, out _);
+            if (!validTotp && !validRecovery)
+            {
+                return Unauthorized(new { message = "Invalid verification code." });
+            }
+        }
 
         user.TotpEnabled = false;
         user.TotpSecretProtected = null;

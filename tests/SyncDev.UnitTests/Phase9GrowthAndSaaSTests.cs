@@ -137,6 +137,11 @@ public sealed class Phase9GrowthAndSaaSTests
         var statusResp = await client.GetAsync("/status");
         Assert.Equal(HttpStatusCode.OK, statusResp.StatusCode);
 
+        var publicStatusResp = await client.GetAsync("/public/status");
+        Assert.Equal(HttpStatusCode.OK, publicStatusResp.StatusCode);
+        var publicHtml = await publicStatusResp.Content.ReadAsStringAsync();
+        Assert.Contains("SyncDev System Status", publicHtml, StringComparison.Ordinal);
+
         var writeResp = await client.PostAsJsonAsync("/api/room-sync", new { action = "create", roomId = "maint-1" });
         Assert.Equal(HttpStatusCode.ServiceUnavailable, writeResp.StatusCode);
         var json = await writeResp.Content.ReadFromJsonAsync<JsonElement>();

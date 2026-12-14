@@ -65,11 +65,19 @@ if (app.Environment.IsDevelopment())
     app.MapGet("/api/integrations/smoke-events", (SmokeEventAudit audit) => Results.Ok(audit.Recent()));
 }
 
-app.MapPost("/api/integrations/slack/events", async (HttpContext ctx, IConfiguration cfg, SlackIntegrationService slack, CancellationToken ct) =>
+app.MapPost("/api/integrations/slack/events", async (HttpContext ctx, IConfiguration cfg, IHostEnvironment env, SlackIntegrationService slack, CancellationToken ct) =>
 {
+    var signingSecret = cfg["Integrations:SlackSigningSecret"];
+    if (string.IsNullOrWhiteSpace(signingSecret))
+    {
+        if (!env.IsDevelopment())
+        {
+            return Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
+        }
+    }
+
     using var reader = new StreamReader(ctx.Request.Body);
     var rawBody = await reader.ReadToEndAsync(ct);
-    var signingSecret = cfg["Integrations:SlackSigningSecret"];
     if (!string.IsNullOrWhiteSpace(signingSecret))
     {
         var ts = ctx.Request.Headers["X-Slack-Request-Timestamp"].FirstOrDefault();

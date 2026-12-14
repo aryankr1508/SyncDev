@@ -6,7 +6,7 @@
 
 ## 1. Status
 
-- **Current Phase:** Phases 0–9 + SaaS Core & Phase 10 UI Foundation (**COMPLETE**; Next.js App Router page-by-page migration remains next in Phase 10)
+- **Current Phase:** Phases 0–9 + SaaS Core & Phase 10 (React 19 + Vite + Radix + `i18next` + Razor public status) — **COMPLETE**
 - **Active Branch:** `Aryan/dotnet10-platform`
 - **Production Stack:** Unified .NET 10 platform (`SyncDev.Gateway` serving Vite React SPA, OIDC/Cookie accounts, Multi-tenant Workspaces + Problem Library, SignalR `/hubs/room`, REST + Razor Shareable Reports, Copilot & Model Hub APIs; `SyncDev.Intelligence` gRPC + Model Hub + `Microsoft.Extensions.AI` router; `SyncDev.Execution` gRPC + Piston; `SyncDev.Integrations` / `Knowledge`).
 - **Canonical Plan:** [plan.md](plan.md) (SyncDev v3 — .NET 10 Microservices + Kafka/Redpanda + gRPC + SignalR + AI/RAG/MCP; §11 SaaS/Embedded/Self-Hosted architecture)
@@ -85,7 +85,7 @@
 
 ## 7. Verification & Caveats
 
-- **`npm run verify` (`vitest run && vite build`):** **PASS** (`22 test files, 86 passed`; 396 modules built into `services/SyncDev.Gateway/wwwroot` with CodeMirror 6 + `EditorPage` lazy chunk).
+- **`npm run verify` (`eslint . && vitest run && vite build`):** **PASS** (`22 test files, 86 passed`; React `19.3.1` + `i18next` + `eslint-plugin-i18next`, built into `services/SyncDev.Gateway/wwwroot`).
 - **`dotnet build SyncDev.slnx --no-restore -c Release`:** **PASS** (16 projects, 0 Warnings, 0 Errors).
 - **`dotnet test tests/SyncDev.UnitTests -c Release --no-build`:** **PASS** (`126 passed, 0 failed, 0 skipped`).
 - **`dotnet test tests/SyncDev.Evals -c Release --no-build`:** **PASS** (`4 passed, 0 failed, 0 skipped`).
@@ -103,7 +103,8 @@
 
 ## 8. Next Step
 
-Complete **Phase 10 — Next.js App Router (`output: 'export'`) page-by-page migration** (scaffold Next.js App Router + `React 19` + `next-intl` `[locale]` beside `src/` using `src/styles/tokens.css`, `src/ui/`, `messages/en.json`, and `AdminDashboardPanel`, migrate routes one by one, and remove Vite when parity tests pass). Also run `tests/SyncDev.IntegrationTests` against Docker Desktop.
+- Continue incremental string extraction across legacy `src/` components under `eslint-plugin-i18next` (`eslint.config.mjs`).
+- Re-evaluate `Microsoft.Agents.AI` when its `.NET 10`-compatible extension alignment is desired.
 - `/mcp` server with scoped, hashed PATs (`get_room_state`, `get_problem`, `list_checkpoints`, `run_code`, `run_visible_tests`, `propose_edit`, `create_checkpoint`, `search_knowledge`) + workspace MCP client allowlist + signed webhooks / `SyncDev.Integrations` workflows.
 
 **Open follow-ups (execution):** (a) idempotent Piston runtime bootstrap on startup (AppHost + compose) instead of manual `POST /api/v2/packages`; (b) install the remaining runtimes (Go, Rust, PHP, Ruby, Kotlin, SQLite) and verify every language in `PistonExecutionRunner.LanguageSpecs`; (c) Piston's `dotnet` is 5.0 (newer C# features will not compile); (d) Gateway `ExecuteController` maps every gRPC failure to the same 503 message, which hides root causes.

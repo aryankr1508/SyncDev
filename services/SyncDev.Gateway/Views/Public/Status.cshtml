@@ -1,0 +1,26 @@
+@model SyncDev.Gateway.Controllers.PublicController.PublicStatusViewModel
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SyncDev System Status</title>
+    <style>
+        body { font-family: Inter, system-ui, sans-serif; background: #060917; color: #f8fafc; margin: 0; padding: 2rem; }
+        .card { max-width: 640px; margin: 2rem auto; background: #0b0e22; border: 1px solid rgba(104, 227, 176, 0.2); border-radius: 14px; padding: 1.5rem; }
+        .badge { display: inline-block; padding: 0.25rem 0.75rem; border-radius: 999px; font-weight: 700; font-size: 0.85rem; background: #53e29c; color: #062015; }
+        .meta { color: #94a3b8; font-size: 0.875rem; margin-top: 1rem; }
+    </style>
+</head>
+<body>
+    <main class="card">
+        <h1>SyncDev System Status</h1>
+        <p><span class="badge">@Model.Status</span></p>
+        <div class="meta">
+            <p>Database: @(Model.DatabaseConnected ? "Connected" : "Unavailable")</p>
+            <p>Maintenance Mode: @(Model.ReadOnlyMaintenance ? "Read-Only" : "Off")</p>
+            <p>Checked At (UTC): @Model.TimestampUtc.ToString("O")</p>
+        </div>
+    </main>
+</body>
+</html>
