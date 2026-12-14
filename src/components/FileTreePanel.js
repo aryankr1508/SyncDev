@@ -1,5 +1,6 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { PROJECT_TEMPLATES, TEMPLATE_IDS } from '../session/templates';
+import { t } from '../i18n/messages';
 
 /**
  * FileTreePanel - An ARIA tree role component for file management
@@ -60,7 +61,7 @@ const FileTreePanel = ({
                 aria-level={depth}
                 style={{ paddingLeft: depth * 16, whiteSpace: 'nowrap' }}
             >
-                <span>Folder {truncate(dirName)}</span>
+                <span>{t('files.folder', { name: truncate(dirName) })}</span>
                 <ul style={{ marginLeft: 16 }}>{/* Children rendered separately */}</ul>
             </li>
         );
@@ -133,7 +134,7 @@ const FileTreePanel = ({
                 }}
             >
                 <span style={{ fontWeight: 'bold' }} role="button" onClick={() => onCreate?.()}>
-                    + New file
+                    {t('files.newFile')}
                 </span>
                 <span>{files.length} {files.length !== 1 ? 'files' : 'file'}</span>
             </div>

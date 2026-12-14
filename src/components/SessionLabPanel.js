@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { getModeExperience } from '../session/modes';
+import { t } from '../i18n/messages';
 import {
     createReportShare,
     getAgentRun,
@@ -166,7 +167,7 @@ const TimelineTab = ({
                         disabled={!title.trim()}
                         className="mt-2 w-full rounded-lg bg-sync px-3 py-2 text-xs font-extrabold text-[#062015] transition hover:brightness-105 disabled:opacity-45"
                     >
-                        Save evidence
+                        {t('sessionLab.saveEvidence')}
                     </button>
                 </form>
             )}
@@ -175,10 +176,10 @@ const TimelineTab = ({
                 <div className="mb-2 flex items-center justify-between">
                     <div>
                         <h3 className="text-xs font-bold text-slate-800 dark:text-white">
-                            {experience.timelineTab} timeline
+                            {t('sessionLab.timelineTitle', { tab: experience.timelineTab })}
                         </h3>
                         <p className="mt-0.5 text-[10px] text-slate-500 dark:text-[#818aa2]">
-                            {events.length} immutable session events
+                            {t('sessionLab.immutableEvents', { count: events.length })}
                         </p>
                     </div>
                     <div className="flex items-center gap-1">
@@ -393,7 +394,7 @@ const TimelineTab = ({
                     <div className="flex items-center justify-between gap-2">
                         <div>
                             <p className="text-[10px] font-bold uppercase tracking-wide text-slate-400">
-                                Selected evidence
+                                {t('sessionLab.selectedEvidence')}
                             </p>
                             <p className="mt-1 text-xs font-bold text-slate-800 dark:text-white">
                                 {formatEventDetails(selected)}
@@ -405,7 +406,7 @@ const TimelineTab = ({
                                 onClick={() => onRestore(selected)}
                                 className="rounded-lg border border-amber-400/40 bg-amber-400/10 px-2.5 py-1.5 text-[10px] font-bold text-amber-700 dark:text-amber-300"
                             >
-                                Restore
+                                {t('sessionLab.restore')}
                             </button>
                         )}
                     </div>
@@ -415,8 +416,7 @@ const TimelineTab = ({
                         </pre>
                     ) : (
                         <p className="mt-3 text-[10px] text-slate-400">
-                            This event records session metadata and has no code
-                            snapshot.
+                            {t('sessionLab.noCodeSnapshot')}
                         </p>
                     )}
                 </section>
@@ -478,14 +478,15 @@ const TestsTab = ({
                         className="flex items-center gap-1.5 rounded-lg bg-sync px-3 py-2 text-[10px] font-extrabold text-[#062015] disabled:opacity-40"
                     >
                         <PlayIcon className="h-3.5 w-3.5" />
-                        Run suite
+                        {t('sessionLab.runSuite')}
                     </button>
                 </div>
                 {!isHost && hiddenTestCount > 0 && (
                     <p className="mt-3 rounded-lg bg-violet-500/10 px-3 py-2 text-[10px] font-semibold text-violet-600 dark:text-violet-300">
-                        The host has configured {hiddenTestCount} hidden test
-                        {hiddenTestCount === 1 ? '' : 's'}. Inputs and expected
-                        outputs remain private.
+                        {t('sessionLab.hiddenTestsNotice', {
+                            count: hiddenTestCount,
+                            suffix: hiddenTestCount === 1 ? '' : 's',
+                        })}
                     </p>
                 )}
             </section>
@@ -507,7 +508,7 @@ const TestsTab = ({
                                         : 'bg-emerald-500/10 text-emerald-600 dark:text-sync'
                                 }`}
                             >
-                                {test.hidden ? 'Hidden' : 'Visible'}
+                                {test.hidden ? t('sessionLab.hidden') : t('sessionLab.visible')}
                             </span>
                             {isHost && (
                                 <button
@@ -515,17 +516,17 @@ const TestsTab = ({
                                     onClick={() => onDeleteTest(test.id)}
                                     className="text-[10px] font-bold text-rose-500"
                                 >
-                                    Delete
+                                    {t('sessionLab.delete')}
                                 </button>
                             )}
                         </div>
                         {isHost && (
                             <div className="mt-2 grid gap-2 text-[10px] sm:grid-cols-2">
                                 <pre className="overflow-auto rounded-lg bg-white p-2 text-slate-600 dark:bg-[#080e20] dark:text-slate-300">
-                                    stdin: {test.stdin || '∅'}
+                                    {t('sessionLab.stdinLabel', { value: test.stdin || '∅' })}
                                 </pre>
                                 <pre className="overflow-auto rounded-lg bg-white p-2 text-slate-600 dark:bg-[#080e20] dark:text-slate-300">
-                                    expected: {test.expectedOutput || '∅'}
+                                    {t('sessionLab.expectedLabel', { value: test.expectedOutput || '∅' })}
                                 </pre>
                             </div>
                         )}
@@ -533,7 +534,7 @@ const TestsTab = ({
                 ))}
                 {tests.length === 0 && (
                     <p className="rounded-xl border border-dashed border-slate-200 px-4 py-7 text-center text-xs text-slate-400 dark:border-[#29344e]">
-                        No evaluation cases have been configured.
+                        {t('sessionLab.noEvaluationCases')}
                     </p>
                 )}
             </div>
@@ -601,7 +602,7 @@ const TestsTab = ({
                         disabled={!draft.label.trim()}
                         className="mt-3 w-full rounded-lg border border-sync/50 px-3 py-2 text-xs font-bold text-emerald-700 transition hover:bg-sync/10 disabled:opacity-40 dark:text-sync"
                     >
-                        Add test
+                        {t('sessionLab.addTest')}
                     </button>
                 </form>
             )}
@@ -629,13 +630,13 @@ const SettingsTab = ({
                             {experience.settingsTitle}
                         </h3>
                         <p className="mt-0.5 text-[10px] text-slate-500 dark:text-[#818aa2]">
-                            Configure the room purpose and who can edit.
+                            {t('sessionLab.settingsSubtitle')}
                         </p>
                     </div>
                 </div>
                 <div className="mt-3 grid gap-3">
                     <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                        Session mode
+                        {t('sessionLab.sessionMode')}
                         <select
                             value={session.mode}
                             disabled={!isHost}
@@ -644,13 +645,13 @@ const SettingsTab = ({
                             }
                             className={`${inputClass} mt-1.5 normal-case`}
                         >
-                            <option value="interview">Technical interview</option>
-                            <option value="training">Training session</option>
-                            <option value="debugging">Debugging room</option>
+                            <option value="interview">{t('sessionLab.modeInterview')}</option>
+                            <option value="training">{t('sessionLab.modeTraining')}</option>
+                            <option value="debugging">{t('sessionLab.modeDebugging')}</option>
                         </select>
                     </label>
                     <label className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
-                        Editing permission
+                        {t('sessionLab.editingPermission')}
                         <select
                             value={session.editPolicy}
                             disabled={!isHost}
@@ -662,15 +663,15 @@ const SettingsTab = ({
                             className={`${inputClass} mt-1.5 normal-case`}
                         >
                             <option value="everyone">
-                                Host and participants
+                                {t('sessionLab.editEveryone')}
                             </option>
-                            <option value="host-only">Host only</option>
+                            <option value="host-only">{t('sessionLab.editHostOnly')}</option>
                         </select>
                     </label>
                 </div>
                 {!isHost && (
                     <p className="mt-3 text-[10px] text-slate-400">
-                        Only the host can change these room settings.
+                        {t('sessionLab.hostOnlySettingsNotice')}
                     </p>
                 )}
             </section>
@@ -761,7 +762,7 @@ const ReportTab = ({
                 <section className="rounded-xl border border-slate-200 p-3 dark:border-[#29344e]">
                     <div className="flex items-center justify-between gap-2">
                         <h3 className="text-xs font-bold text-slate-800 dark:text-white">
-                            Host Evaluation Scorecard
+                            {t('sessionLab.scorecardTitle')}
                         </h3>
                         <div className="flex items-center gap-1.5">
                             {clientId && clientToken && (
@@ -802,7 +803,7 @@ const ReportTab = ({
                             )}
                             {scorecard.signedOff && (
                                 <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-sync">
-                                    Signed Off
+                                    {t('sessionLab.signedOff')}
                                 </span>
                             )}
                         </div>
@@ -810,7 +811,7 @@ const ReportTab = ({
                     {evidenceDraft && (
                         <div className="mt-2 rounded-lg border border-violet-400/30 bg-violet-500/5 p-2 text-[10px] space-y-1">
                             <p className="font-bold text-violet-700 dark:text-violet-300">
-                                3-Analyst Panel Draft (Human Sign-Off Required)
+                                {t('sessionLab.analystPanelDraft')}
                             </p>
                             <p className="text-slate-600 dark:text-slate-300 whitespace-pre-wrap">
                                 {evidenceDraft.draftSummary}
@@ -843,7 +844,7 @@ const ReportTab = ({
                         ))}
                     </div>
                     <label className="mt-2 block text-[10px] font-semibold text-slate-500">
-                        Recommendation
+                        {t('sessionLab.recommendation')}
                         <select
                             value={scorecard.recommendation}
                             onChange={(e) =>
@@ -854,10 +855,10 @@ const ReportTab = ({
                             }
                             className={`${inputClass} mt-1`}
                         >
-                            <option value="strong-yes">Strong Yes</option>
-                            <option value="yes">Yes</option>
-                            <option value="mixed">Mixed</option>
-                            <option value="no">No</option>
+                            <option value="strong-yes">{t('sessionLab.recStrongYes')}</option>
+                            <option value="yes">{t('sessionLab.recYes')}</option>
+                            <option value="mixed">{t('sessionLab.recMixed')}</option>
+                            <option value="no">{t('sessionLab.recNo')}</option>
                         </select>
                     </label>
                     <textarea
@@ -876,14 +877,14 @@ const ReportTab = ({
                             onClick={() => submitScorecard(true)}
                             className="flex-1 rounded-lg bg-sync px-3 py-1.5 text-[10px] font-extrabold text-[#062015] disabled:opacity-50"
                         >
-                            Sign Off Scorecard
+                            {t('sessionLab.signOffScorecard')}
                         </button>
                         <button
                             type="button"
                             onClick={generateShare}
                             className="rounded-lg border border-sync/50 px-3 py-1.5 text-[10px] font-bold text-sync hover:bg-sync/10"
                         >
-                            Share HTML/PDF Report
+                            {t('sessionLab.shareReport')}
                         </button>
                     </div>
                     {shareUrl && (
@@ -915,7 +916,7 @@ const ReportTab = ({
                         onClick={() => onExport(report)}
                         className="rounded-lg bg-sync px-3 py-2 text-[10px] font-extrabold text-[#062015]"
                     >
-                        Export .md
+                        {t('sessionLab.exportMarkdown')}
                     </button>
                 </div>
                 <pre className="mt-3 max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-slate-950 p-3 text-[9px] leading-4 text-slate-300">
@@ -986,7 +987,7 @@ const SessionLabPanel = ({
                                     {currentRole}
                                 </span>
                                 <span className="font-mono normal-case text-slate-400">
-                                    rev {shortRevision(session.revision)}
+                                    {t('sessionLab.revBadge', { rev: shortRevision(session.revision) })}
                                 </span>
                             </div>
                         </div>

@@ -4,6 +4,7 @@ import { Toaster } from 'react-hot-toast';
 import Home from './Pages/Home';
 import useDismissOpenDetails from './hooks/useDismissOpenDetails';
 import { AppThemeProvider, useAppTheme } from './theme/AppThemeContext';
+import { t } from './i18n/messages';
 
 const EditorPage = lazy(() => import('./Pages/EditorPage'));
 
@@ -38,7 +39,7 @@ const AppShell = () => {
                 }}
             />
             <BrowserRouter>
-                <Suspense fallback={<div className="p-6 text-sm text-slate-500">Loading workspace...</div>}>
+                <Suspense fallback={<div className="p-6 text-sm text-slate-500">{t('common.loading')}</div>}>
                     <Routes>
                         <Route path="/" element={<Home />} />
                         <Route path="/editor/:roomId" element={<EditorPage />} />

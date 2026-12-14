@@ -269,7 +269,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                 <>
                             <div className="flex items-center justify-between">
                                 <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                                    Sign in to Workspace
+                                    {t('hub.signInTitle')}
                                 </h2>
                                 <button
                                     type="button"
@@ -284,7 +284,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                     href="/api/auth/login/oidc?returnUrl=/"
                                     className="block w-full rounded-lg bg-sync px-3 py-2 text-center text-xs font-extrabold text-[#062015]"
                                 >
-                                    Continue with SSO (OIDC)
+                                    {t('hub.continueOidc')}
                                 </a>
                             )}
                             {auth.devAuthEnabled && (
@@ -315,7 +315,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                         type="submit"
                                         className="w-full rounded-lg bg-sync px-3 py-2 text-xs font-extrabold text-[#062015]"
                                     >
-                                        Sign in (Local Dev)
+                                        {t('hub.signInLocalDev')}
                                     </button>
                                 </form>
                             )}
@@ -327,11 +327,13 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                             <div className="flex items-center justify-between gap-2">
                                 <div>
                                     <p className="text-xs font-extrabold text-slate-900 dark:text-white">
-                                        {activeWorkspace?.name || 'Workspace'}
+                                        {activeWorkspace?.name || t('hub.workspaceDefault')}
                                     </p>
                                     <p className="text-[10px] uppercase tracking-wide text-sync font-bold">
-                                        {activeWorkspace?.plan || 'free'} plan ·{' '}
-                                        {activeWorkspace?.role || 'owner'}
+                                        {t('hub.planRoleLine', {
+                                            plan: activeWorkspace?.plan || 'free',
+                                            role: activeWorkspace?.role || 'owner',
+                                        })}
                                     </p>
                                 </div>
                                 <button
@@ -343,7 +345,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                     }}
                                     className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-bold text-slate-500 dark:border-[#2a3450]"
                                 >
-                                    Sign out
+                                    {t('hub.signOut')}
                                 </button>
                             </div>
 
@@ -369,7 +371,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                         hubTab === 'problems' ? 'mode-chip' : 'text-slate-500'
                                     }`}
                                 >
-                                    Problems ({problems.length})
+                                    {t('hub.tabProblems', { count: problems.length })}
                                 </button>
                                 <button
                                     type="button"
@@ -378,7 +380,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                         hubTab === 'knowledge' ? 'mode-chip' : 'text-slate-500'
                                     }`}
                                 >
-                                    Knowledge ({knowledgeDocs.length})
+                                    {t('hub.tabKnowledge', { count: knowledgeDocs.length })}
                                 </button>
                                 <button
                                     type="button"
@@ -387,7 +389,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                         hubTab === 'admin' ? 'mode-chip' : 'text-slate-500'
                                     }`}
                                 >
-                                    Admin
+                                    {t('hub.tabAdmin')}
                                 </button>
                             </div>
 
@@ -395,7 +397,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                             <>
                             <div className="space-y-2">
                                 <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                                    Problem Library ({problems.length})
+                                    {t('hub.problemLibrary', { count: problems.length })}
                                 </h3>
                                 {problems.map((p) => (
                                     <div
@@ -407,8 +409,12 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                                 {p.title}
                                             </p>
                                             <p className="text-[10px] text-slate-400">
-                                                {p.mode} · {p.defaultLanguage} · {p.visibleTestCount} visible /{' '}
-                                                {p.hiddenTestCount} hidden
+                                                {t('hub.problemMeta', {
+                                                    mode: p.mode,
+                                                    language: p.defaultLanguage,
+                                                    visible: p.visibleTestCount,
+                                                    hidden: p.hiddenTestCount,
+                                                })}
                                             </p>
                                         </div>
                                         <button
@@ -416,7 +422,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                             onClick={() => handleLaunch(p.problemId)}
                                             className="shrink-0 rounded-lg bg-sync px-2.5 py-1.5 text-[10px] font-extrabold text-[#062015]"
                                         >
-                                            Start Room
+                                            {t('hub.startRoom')}
                                         </button>
                                     </div>
                                 ))}
@@ -424,7 +430,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
 
                             <form onSubmit={handleCreateProblem} className="space-y-2 border-t border-slate-200 pt-3 dark:border-[#2a3450]">
                                 <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                                    New Problem Template
+                                    {t('hub.newProblemTemplate')}
                                 </h3>
                                 <input
                                     required
@@ -443,9 +449,9 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                         }
                                         className={inputClass}
                                     >
-                                        <option value="interview">Interview</option>
-                                        <option value="training">Training</option>
-                                        <option value="debugging">Debugging</option>
+                                        <option value="interview">{t('hub.modeInterview')}</option>
+                                        <option value="training">{t('hub.modeTraining')}</option>
+                                        <option value="debugging">{t('hub.modeDebugging')}</option>
                                     </select>
                                     <select
                                         value={newProblem.defaultLanguage}
@@ -457,10 +463,10 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                         }
                                         className={inputClass}
                                     >
-                                        <option value="python">Python</option>
-                                        <option value="javascript">JavaScript</option>
-                                        <option value="csharp">C#</option>
-                                        <option value="cpp">C++</option>
+                                        <option value="python">{t('hub.langPython')}</option>
+                                        <option value="javascript">{t('hub.langJavaScript')}</option>
+                                        <option value="csharp">{t('hub.langCSharp')}</option>
+                                        <option value="cpp">{t('hub.langCpp')}</option>
                                     </select>
                                 </div>
                                 <textarea
@@ -475,7 +481,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                     type="submit"
                                     className="w-full rounded-lg border border-sync/50 py-1.5 text-xs font-bold text-sync hover:bg-sync/10"
                                 >
-                                    Save Problem
+                                    {t('hub.saveProblem')}
                                 </button>
                             </form>
                             </>
@@ -483,14 +489,14 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                             <div className="space-y-3">
                                 <div className="flex items-center justify-between gap-2">
                                     <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
-                                        Knowledge Base (RAG)
+                                        {t('hub.knowledgeBaseTitle')}
                                     </h3>
                                     <button
                                         type="button"
                                         onClick={handleIndexProblems}
                                         className="rounded-lg border border-sync/50 px-2 py-1 text-[10px] font-bold text-sync hover:bg-sync/10"
                                     >
-                                        Index Problems
+                                        {t('hub.indexProblems')}
                                     </button>
                                 </div>
 
@@ -505,7 +511,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                         type="submit"
                                         className="shrink-0 rounded-lg bg-slate-800 px-2.5 py-1 text-[10px] font-bold text-white dark:bg-white/15"
                                     >
-                                        Search
+                                        {t('hub.search')}
                                     </button>
                                 </form>
 
@@ -533,7 +539,11 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                                     {doc.title}
                                                 </p>
                                                 <p className="text-[10px] text-slate-400">
-                                                    {doc.sourceType} · {doc.visibility} · {doc.chunkCount} chunks
+                                                    {t('hub.knowledgeMeta', {
+                                                        sourceType: doc.sourceType,
+                                                        visibility: doc.visibility,
+                                                        count: doc.chunkCount,
+                                                    })}
                                                 </p>
                                             </div>
                                             {doc.scope !== 'global' && (
@@ -546,7 +556,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                                     }}
                                                     className="shrink-0 rounded border border-rose-400/40 px-1.5 py-0.5 text-[10px] font-bold text-rose-500"
                                                 >
-                                                    Delete
+                                                    {t('hub.delete')}
                                                 </button>
                                             )}
                                         </div>
@@ -571,8 +581,8 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                             }
                                             className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[10px] dark:border-[#2d3652] dark:bg-[#0a1024]"
                                         >
-                                            <option value="all">Everyone</option>
-                                            <option value="host-only">Host-only</option>
+                                            <option value="all">{t('hub.visibilityEveryone')}</option>
+                                            <option value="host-only">{t('hub.visibilityHostOnly')}</option>
                                         </select>
                                     </div>
                                     <textarea
@@ -587,7 +597,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                     />
                                     <div className="flex items-center justify-between gap-2">
                                         <label className="cursor-pointer rounded-lg border border-slate-300 px-2 py-1 text-[10px] font-bold text-slate-600 dark:border-[#2d3652] dark:text-slate-300">
-                                            Upload .md/.txt
+                                            {t('hub.uploadKnowledge')}
                                             <input
                                                 type="file"
                                                 accept=".md,.txt,.cs,.js,.py,.java,.go,.ts,.json,.yaml,.yml"
@@ -599,7 +609,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                             type="submit"
                                             className="rounded-lg bg-sync px-3 py-1 text-[10px] font-extrabold text-[#062015]"
                                         >
-                                            Add Knowledge Doc
+                                            {t('hub.addKnowledgeDoc')}
                                         </button>
                                     </div>
                                 </form>

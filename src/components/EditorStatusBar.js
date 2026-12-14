@@ -1,4 +1,5 @@
 import React from 'react';
+import { t } from '../i18n/messages';
 import { LANGUAGES, LANGUAGE_MAP } from '../editor/languages';
 import {
     AUTO_EDITOR_THEME,
@@ -90,7 +91,7 @@ const EditorStatusBar = ({
                     </summary>
                     <div className={`${popoverClass} left-0 max-h-[min(520px,72vh)] w-72 overflow-y-auto`}>
                         <p className="px-2 pb-2 pt-1 text-[9px] font-bold uppercase tracking-[0.16em] text-slate-400 dark:text-[#7e869f]">
-                            Editor syntax theme
+                            {t('status.editorSyntaxTheme')}
                         </p>
                         <button
                             type="button"
@@ -112,14 +113,14 @@ const EditorStatusBar = ({
                             />
                             <span className="min-w-0 flex-1">
                                 <span className="block text-xs font-semibold">
-                                    Match application
+                                    {t('status.matchApp')}
                                 </span>
                                 <span className="block truncate text-[9px] font-medium text-slate-400">
-                                    Uses {editorTheme.label} in {appTheme} mode
+                                    {t('status.usesThemeInMode', { theme: editorTheme.label, mode: appTheme })}
                                 </span>
                             </span>
                             {followsAppTheme && (
-                                <span className="text-sync">✓</span>
+                                <span className="text-sync">{'✓'}</span>
                             )}
                         </button>
                         {themeGroups.map((group) => (
@@ -156,7 +157,7 @@ const EditorStatusBar = ({
                                             {theme.appearance}
                                         </span>
                                         {preferences.theme === theme.id && (
-                                            <span className="text-sync">✓</span>
+                                            <span className="text-sync">{'✓'}</span>
                                         )}
                                     </button>
                                 ))}
@@ -187,7 +188,7 @@ const EditorStatusBar = ({
                         className="h-full min-w-0 flex-1 cursor-pointer appearance-none bg-transparent pl-3 pr-7 text-xs font-semibold text-slate-700 outline-none dark:text-[#c0c4d1]"
                         title="Language mode"
                     >
-                        <option value="auto">Auto · {language.label}</option>
+                        <option value="auto">{t('status.autoLanguage', { label: language.label })}</option>
                         {LANGUAGES.map((option) => (
                             <option key={option.id} value={option.id}>
                                 {option.label}
@@ -199,7 +200,7 @@ const EditorStatusBar = ({
 
                 <details className="group relative">
                     <summary className={`${controlClass} w-12 cursor-pointer list-none justify-center font-mono text-sm [&::-webkit-details-marker]:hidden`} title="Font size">
-                        Aa
+                        {t('status.aa')}
                     </summary>
                     <div className={`${popoverClass} left-0 flex w-44 items-center justify-between`}>
                         <button
@@ -207,15 +208,15 @@ const EditorStatusBar = ({
                             onClick={() => onPreferenceChange({ type: 'SET_FONT_SIZE', value: preferences.fontSize - 1 })}
                             className="rounded-lg px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-white/5"
                         >
-                            A−
+                            {t('status.aMinus')}
                         </button>
-                        <span className="text-xs font-bold text-slate-900 dark:text-white">{preferences.fontSize}px</span>
+                        <span className="text-xs font-bold text-slate-900 dark:text-white">{t('status.fontSizePx', { size: preferences.fontSize })}</span>
                         <button
                             type="button"
                             onClick={() => onPreferenceChange({ type: 'SET_FONT_SIZE', value: preferences.fontSize + 1 })}
                             className="rounded-lg px-3 py-2 text-sm hover:bg-slate-100 dark:hover:bg-white/5"
                         >
-                            A+
+                            {t('status.aPlus')}
                         </button>
                     </div>
                 </details>
@@ -230,24 +231,24 @@ const EditorStatusBar = ({
                             onClick={() => onPreferenceChange({ type: 'TOGGLE_WORD_WRAP' })}
                             className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-[#b8bdcc] dark:hover:bg-white/5"
                         >
-                            Word wrap
+                            {t('status.wordWrap')}
                             <span className={`relative h-5 w-9 rounded-full transition ${preferences.wordWrap ? 'bg-sync' : 'bg-slate-300 dark:bg-white/15'}`}>
                                 <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition ${preferences.wordWrap ? 'left-[18px]' : 'left-0.5'}`} />
                             </span>
                         </button>
                         <p className="px-3 pb-1 pt-2 text-[10px] leading-4 text-slate-400 dark:text-[#737c95]">
-                            Auto-close pairs, matching brackets, autocomplete and syntax detection are active.
+                            {t('status.featuresActive')}
                         </p>
                     </div>
                 </details>
             </div>
 
             <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-4">
-                {cursor.selected > 0 && <span className="hidden xl:inline">Sel {cursor.selected}</span>}
-                <span>Ln {cursor.line}, Col {cursor.column}</span>
-                <span className="hidden md:inline">Spaces: 4</span>
-                <span className="hidden xl:inline">UTF-8</span>
-                <span className="hidden 2xl:inline">LF</span>
+                {cursor.selected > 0 && <span className="hidden xl:inline">{t('status.selection', { count: cursor.selected })}</span>}
+                <span>{t('status.lineCol', { line: cursor.line, col: cursor.column })}</span>
+                <span className="hidden md:inline">{t('status.spaces')}</span>
+                <span className="hidden xl:inline">{t('status.utf8')}</span>
+                <span className="hidden 2xl:inline">{t('status.lf')}</span>
                 <span className={`inline-flex h-7 items-center gap-2 rounded-lg px-3 font-bold uppercase ${
                     connectionStatus === 'connected'
                         ? 'bg-sync/[0.07] text-[#0ecb6f]'
@@ -278,7 +279,7 @@ const EditorStatusBar = ({
                         <div className={`${popoverClass} -right-0 w-56 text-slate-700 dark:text-[#c0c4d1]`}>
                             <button type="button" onClick={onRun} disabled={!canRun} className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs font-semibold hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-white/5">
                                 <PlayIcon className="h-4 w-4 text-sync" />
-                                {runLabel} with configured runtime
+                                {t('status.runWithRuntime', { label: runLabel })}
                             </button>
                             <button
                                 type="button"
@@ -289,9 +290,9 @@ const EditorStatusBar = ({
                                 className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-xs font-semibold hover:bg-slate-100 dark:hover:bg-white/5"
                             >
                                 <CodeIcon className="h-4 w-4 text-sync" />
-                                Show output panel
+                                {t('status.showOutput')}
                             </button>
-                            <p className="px-3 pb-1 pt-2 text-[10px] leading-4 text-slate-400">JavaScript runs locally. Java, Python, C, C++, and SQLite SQL run in isolated sandboxes with a four-second code limit.</p>
+                            <p className="px-3 pb-1 pt-2 text-[10px] leading-4 text-slate-400">{t('status.sandboxHint')}</p>
                         </div>
                     </details>
                 </div>

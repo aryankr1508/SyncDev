@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
+import { t } from '../i18n/messages';
 import {
     applyAiProposal,
     assistCode,
@@ -320,10 +321,10 @@ const CopilotDrawer = ({
                     <div className="flex items-center justify-between gap-2">
                         <div>
                             <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
-                                SyncDev Copilot
+                                {t('copilot.title')}
                             </h2>
                             <p className="text-[10px] font-semibold text-slate-400">
-                                Policy: <span className="text-sync">{aiPolicy}</span> · Role: {currentRole}
+                                {t('copilot.policyLabel')} <span className="text-sync">{aiPolicy}</span> {t('copilot.roleLabel', { role: currentRole })}
                             </p>
                         </div>
                         <div className="flex items-center gap-1.5">
@@ -332,7 +333,7 @@ const CopilotDrawer = ({
                                 onClick={openModelHub}
                                 className="rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-bold text-slate-600 dark:border-[#2b354f] dark:text-slate-200"
                             >
-                                Model Hub
+                                {t('copilot.modelHub')}
                             </button>
                             <button
                                 type="button"
@@ -340,7 +341,7 @@ const CopilotDrawer = ({
                                 className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-base text-slate-500 dark:border-[#2b354f]"
                                 aria-label="Close copilot"
                             >
-                                ×
+                                { '×' }
                             </button>
                         </div>
                     </div>
@@ -352,7 +353,7 @@ const CopilotDrawer = ({
                                 onClick={() => setMode('ask')}
                                 className={`rounded-md px-2.5 py-1 text-[10px] font-bold ${mode === 'ask' ? 'mode-chip' : 'text-slate-500'}`}
                             >
-                                Ask
+                                {t('copilot.ask')}
                             </button>
                             <button
                                 type="button"
@@ -362,7 +363,7 @@ const CopilotDrawer = ({
                                 onClick={() => setMode('edit')}
                                 className={`rounded-md px-2.5 py-1 text-[10px] font-bold disabled:opacity-40 ${mode === 'edit' ? 'mode-chip' : 'text-slate-500'}`}
                             >
-                                Edit
+                                {t('copilot.edit')}
                             </button>
                             <button
                                 type="button"
@@ -372,7 +373,7 @@ const CopilotDrawer = ({
                                 onClick={() => setMode('agent')}
                                 className={`rounded-md px-2.5 py-1 text-[10px] font-bold disabled:opacity-40 ${mode === 'agent' ? 'mode-chip' : 'text-slate-500'}`}
                             >
-                                Agent
+                                {t('copilot.agent')}
                             </button>
                         </div>
                         <div className="flex rounded-lg bg-slate-100 p-0.5 dark:bg-white/5">
@@ -381,14 +382,14 @@ const CopilotDrawer = ({
                                 onClick={() => setVisibility('private')}
                                 className={`rounded-md px-2 py-1 text-[10px] font-bold ${visibility === 'private' ? 'mode-chip' : 'text-slate-500'}`}
                             >
-                                Private
+                                {t('copilot.private')}
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setVisibility('shared')}
                                 className={`rounded-md px-2 py-1 text-[10px] font-bold ${visibility === 'shared' ? 'mode-chip' : 'text-slate-500'}`}
                             >
-                                Shared
+                                {t('copilot.shared')}
                             </button>
                         </div>
                         {onToggleGhost && (
@@ -399,7 +400,7 @@ const CopilotDrawer = ({
                                     onChange={onToggleGhost}
                                     className="accent-emerald-500"
                                 />
-                                Ghost FIM
+                                {t('copilot.ghostFim')}
                             </label>
                         )}
                     </div>
@@ -409,7 +410,7 @@ const CopilotDrawer = ({
                     <section className="border-b border-slate-200 bg-slate-50/80 p-3 text-xs dark:border-[#26314a] dark:bg-white/[0.02] space-y-2">
                         <div className="flex items-center justify-between">
                             <strong className="text-[11px] uppercase tracking-wide text-slate-600 dark:text-slate-200">
-                                Model Hub (BYO Keys &amp; Local Policy)
+                                {t('copilot.modelHubHeader')}
                             </strong>
                             {hubConfig?.budget && (
                                 <label className="flex items-center gap-1 text-[10px] font-semibold">
@@ -425,13 +426,13 @@ const CopilotDrawer = ({
                                             toast.success('AI data policy updated');
                                         }}
                                     />
-                                    Local models only
+                                    {t('copilot.localModelsOnly')}
                                 </label>
                             )}
                         </div>
                         {!workspaceId ? (
                             <p className="text-[10px] text-slate-400">
-                                Sign in to a workspace on Home to manage BYO model keys and routes.
+                                {t('copilot.signInPrompt')}
                             </p>
                         ) : (
                             <>
@@ -443,11 +444,11 @@ const CopilotDrawer = ({
                                         }
                                         className={inputClass}
                                     >
-                                        <option value="ollama">Ollama (Local)</option>
-                                        <option value="openai">OpenAI</option>
-                                        <option value="anthropic">Anthropic</option>
-                                        <option value="gemini">Gemini</option>
-                                        <option value="groq">Groq</option>
+                                        <option value="ollama">{t('copilot.providerOllama')}</option>
+                                        <option value="openai">{t('copilot.providerOpenAI')}</option>
+                                        <option value="anthropic">{t('copilot.providerAnthropic')}</option>
+                                        <option value="gemini">{t('copilot.providerGemini')}</option>
+                                        <option value="groq">{t('copilot.providerGroq')}</option>
                                     </select>
                                     <input
                                         type="password"
@@ -477,7 +478,7 @@ const CopilotDrawer = ({
                                         }}
                                         className="rounded-lg border border-slate-200 px-2.5 py-1 text-[10px] font-bold dark:border-[#2b354f]"
                                     >
-                                        Test Connection
+                                        {t('copilot.testConnection')}
                                     </button>
                                     <button
                                         type="button"
@@ -501,14 +502,14 @@ const CopilotDrawer = ({
                                         }}
                                         className="rounded-lg bg-sync px-2.5 py-1 text-[10px] font-extrabold text-[#062015]"
                                     >
-                                        Save Provider
+                                        {t('copilot.saveProvider')}
                                     </button>
                                 </div>
                                 {hubConfig?.providers?.length > 0 && (
                                     <ul className="space-y-1 text-[10px] text-slate-500">
                                         {hubConfig.providers.map((p) => (
                                             <li key={p.providerConnectionId} className="flex justify-between">
-                                                <span>{p.displayName} ({p.providerType})</span>
+                                                <span>{t('copilot.providerRow', { name: p.displayName, type: p.providerType })}</span>
                                                 <span className="font-mono">{p.maskedKey || 'local'}</span>
                                             </li>
                                         ))}
@@ -527,7 +528,7 @@ const CopilotDrawer = ({
                             disabled={busy}
                             className="w-full rounded-xl border border-violet-400/40 bg-violet-500/10 px-3 py-2 text-left text-[11px] font-bold text-violet-700 dark:text-violet-300"
                         >
-                            Fix error with AI (`@output`)
+                            {t('copilot.fixWithAi')}
                         </button>
                     )}
 
@@ -541,7 +542,7 @@ const CopilotDrawer = ({
                             }}
                             className="w-full rounded-lg border border-amber-400/40 bg-amber-400/10 px-2.5 py-1.5 text-[10px] font-bold text-amber-700 dark:text-amber-300"
                         >
-                            Undo last AI patch
+                            {t('copilot.undoPatch')}
                         </button>
                     )}
 
@@ -549,7 +550,7 @@ const CopilotDrawer = ({
                         <div className="rounded-xl border border-sky-400/35 bg-sky-500/5 p-2.5 text-[11px] space-y-1.5">
                             <div className="flex items-center justify-between gap-2">
                                 <span className="font-bold text-slate-800 dark:text-slate-100">
-                                    Agent Run ({activeRun.workflow}) · <span className="text-sync">{activeRun.status}</span>
+                                    {t('copilot.agentRun', { workflow: activeRun.workflow })} <span className="text-sync">{activeRun.status}</span>
                                 </span>
                                 {(activeRun.status === 'queued' || activeRun.status === 'running') && (
                                     <button
@@ -561,7 +562,7 @@ const CopilotDrawer = ({
                                         }}
                                         className="rounded border border-rose-400/50 px-1.5 py-0.5 text-[10px] font-bold text-rose-500"
                                     >
-                                        Cancel
+                                        {t('copilot.cancel')}
                                     </button>
                                 )}
                             </div>
@@ -583,7 +584,7 @@ const CopilotDrawer = ({
                             }`}
                         >
                             <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-slate-400">
-                                <span>{msg.authorName} · {msg.visibility}</span>
+                                <span>{t('copilot.msgHeader', { author: msg.authorName, visibility: msg.visibility })}</span>
                                 {msg.modelUsed && <span className="font-mono">{msg.modelUsed}</span>}
                             </div>
                             <p className="whitespace-pre-wrap text-slate-800 dark:text-slate-100">
@@ -597,8 +598,11 @@ const CopilotDrawer = ({
                                             className="rounded-md border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300"
                                             title={cite.headingPath ? `${cite.title} — ${cite.headingPath}` : cite.title}
                                         >
-                                            [{idx + 1}] {cite.title}
-                                            {cite.headingPath ? ` · ${cite.headingPath}` : ''}
+                                            {t('copilot.citation', {
+                                                index: idx + 1,
+                                                title: cite.title,
+                                                heading: cite.headingPath ? ` · ${cite.headingPath}` : '',
+                                            })}
                                         </span>
                                     ))}
                                 </div>
@@ -607,12 +611,15 @@ const CopilotDrawer = ({
                                 <div className="mt-2 space-y-2 rounded-lg border border-slate-200 bg-white p-2 dark:border-[#29344e] dark:bg-[#080e20]">
                                     <div className="flex items-center justify-between text-[10px] font-bold">
                                         <span>
-                                            Diff ({msg.proposal.hunks.length} hunk{msg.proposal.hunks.length === 1 ? '' : 's'})
+                                            {t('copilot.diffCount', {
+                                                count: msg.proposal.hunks.length,
+                                                unit: msg.proposal.hunks.length === 1 ? t('copilot.hunk') : t('copilot.hunks'),
+                                            })}
                                         </span>
                                         {msg.proposal.stale ? (
-                                            <span className="text-amber-500">Stale — regenerate</span>
+                                            <span className="text-amber-500">{t('copilot.stale')}</span>
                                         ) : msg.proposal.status === 'applied' ? (
-                                            <span className="text-sync">Applied</span>
+                                            <span className="text-sync">{t('copilot.applied')}</span>
                                         ) : (
                                             canEdit && (
                                                 <button
@@ -620,7 +627,7 @@ const CopilotDrawer = ({
                                                     onClick={() => acceptProposal(msg.proposal)}
                                                     className="rounded bg-sync px-2 py-0.5 text-[10px] font-extrabold text-[#062015]"
                                                 >
-                                                    Accept
+                                                    {t('copilot.accept')}
                                                 </button>
                                             )
                                         )}
@@ -628,10 +635,10 @@ const CopilotDrawer = ({
                                     {msg.proposal.hunks.map((h, i) => (
                                         <div key={`${msg.messageId}-h-${i}`} className="font-mono text-[10px]">
                                             <div className="bg-rose-500/10 p-1 text-rose-700 dark:text-rose-300 whitespace-pre-wrap">
-                                                - {h.originalSnippet}
+                                                {t('copilot.diffMinus', { snippet: h.originalSnippet })}
                                             </div>
                                             <div className="bg-emerald-500/10 p-1 text-emerald-700 dark:text-sync whitespace-pre-wrap">
-                                                + {h.replacementSnippet}
+                                                {t('copilot.diffPlus', { snippet: h.replacementSnippet })}
                                             </div>
                                         </div>
                                     ))}
@@ -660,7 +667,7 @@ const CopilotDrawer = ({
                                     checked={useDocs}
                                     onChange={(e) => setUseDocs(e.target.checked)}
                                 />
-                                @docs
+                                {t('copilot.docsFlag')}
                             </label>
                             {latestStderr && (
                                 <label className="flex items-center gap-1 text-[10px] text-slate-500">
@@ -669,7 +676,7 @@ const CopilotDrawer = ({
                                         checked={includeOutput}
                                         onChange={(e) => setIncludeOutput(e.target.checked)}
                                     />
-                                    @output
+                                    {t('copilot.outputFlag')}
                                 </label>
                             )}
                         </div>
@@ -692,7 +699,7 @@ const CopilotDrawer = ({
                             disabled={busy || !prompt.trim()}
                             className="rounded-lg bg-sync px-3 py-1.5 text-xs font-extrabold text-[#062015] disabled:opacity-45"
                         >
-                            {busy ? '...' : 'Send'}
+                            {busy ? '...' : t('copilot.send')}
                         </button>
                     </div>
                 </form>

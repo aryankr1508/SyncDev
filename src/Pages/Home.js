@@ -18,6 +18,7 @@ import {
     MODE_IDS,
 } from '../session/modes';
 import { copyText } from '../utils/clipboard';
+import { t } from '../i18n/messages';
 import {
     createRoomCredentials,
     rememberRoomSession,
@@ -122,25 +123,24 @@ const Home = () => {
                         <BrandLogo className="w-40 sm:w-44" />
                         <span className="absolute right-0 top-1 inline-flex items-center gap-2 rounded-full border border-sync/10 bg-sync/10 px-3 py-1.5 text-[11px] font-semibold text-sync">
                             <span className="h-2 w-2 rounded-full bg-sync shadow-[0_0_10px_rgba(74,237,136,0.95)]" />
-                            Live
+                            {t('home.live')}
                         </span>
                     </div>
 
                     <div className="relative mb-8 mt-7 text-center">
                         <h1 className="text-[27px] font-bold tracking-tight text-[#172033] dark:text-white sm:text-[30px]">
-                            Join a <span className="text-sync">coding</span> room
+                            {t('home.joinPrefix')} <span className="text-sync">{t('home.joinAccent')}</span> {t('home.joinSuffix')}
                         </h1>
                         <p className="mx-auto mt-3 max-w-sm text-sm leading-6 text-slate-500 dark:text-[#8e93aa]">
-                            Collaborate in real time with your team.
-                            <br className="hidden sm:block" /> Paste a room ID and enter
-                            your display name to join.
+                            {t('home.subtitle1')}
+                            <br className="hidden sm:block" /> {t('home.subtitle2')}
                         </p>
                     </div>
 
                     <form className="relative space-y-6" onSubmit={joinRoom}>
                         <label className="block">
                             <span className="mb-2.5 block text-[11px] font-bold uppercase tracking-[0.18em] text-slate-700 dark:text-white/90">
-                                Room ID
+                                {t('home.roomIdLabel')}
                             </span>
                             <span className="group relative block">
                                 <input
@@ -174,7 +174,7 @@ const Home = () => {
 
                         <label className="block">
                             <span className="mb-2.5 block text-[11px] font-bold uppercase tracking-[0.18em] text-slate-700 dark:text-white/90">
-                                Display name
+                                {t('home.displayNameLabel')}
                             </span>
                             <span className="group relative block">
                                 <input
@@ -194,7 +194,7 @@ const Home = () => {
                         {roomDraft && (
                             <fieldset className="block motion-safe:animate-rise-in">
                                 <span className="mb-2.5 block text-[11px] font-bold uppercase tracking-[0.18em] text-slate-700 dark:text-white/90">
-                                    Choose how this room should help
+                                    {t('home.chooseMode')}
                                 </span>
                                 <div
                                     className="grid grid-cols-3 gap-2"
@@ -263,7 +263,7 @@ const Home = () => {
                                             </p>
                                         </div>
                                         <span className="mode-chip shrink-0 rounded-full px-2 py-1 text-[9px] font-bold">
-                                            Host
+                                            {t('home.hostBadge')}
                                         </span>
                                     </div>
                                     <ol className="mt-3 grid grid-cols-4 gap-1">
@@ -274,7 +274,7 @@ const Home = () => {
                                                     className="rounded-lg bg-white/80 px-1.5 py-2 text-center text-[8px] font-bold uppercase tracking-wide text-slate-500 dark:bg-white/[0.04] dark:text-[#a0a8bb]"
                                                 >
                                                     <span className="mode-accent-text mb-1 block">
-                                                        0{index + 1}
+                                                        {t('home.stepIndex', { num: index + 1 })}
                                                     </span>
                                                     {step}
                                                 </li>
@@ -290,7 +290,7 @@ const Home = () => {
                             type="submit"
                         >
                             <span className="flex-1 text-center">
-                                {roomDraft ? 'Start private room' : 'Join room'}
+                                {roomDraft ? t('home.startPrivateRoom') : t('home.joinRoom')}
                             </span>
                             <ArrowRightIcon className="h-5 w-5 transition-transform group-hover:translate-x-1" />
                         </button>
@@ -298,7 +298,7 @@ const Home = () => {
 
                     <div className="relative my-5 flex items-center gap-4 text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-[#848aa0]">
                         <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
-                        or
+                        {t('home.or')}
                         <span className="h-px flex-1 bg-slate-200 dark:bg-white/10" />
                     </div>
 
@@ -307,19 +307,19 @@ const Home = () => {
                         onClick={createNewRoom}
                         className="group relative flex h-[50px] w-full items-center justify-center rounded-xl border border-sync/70 bg-sync/[0.025] px-5 text-sm font-bold text-sync transition duration-200 hover:-translate-y-0.5 hover:bg-sync/10 hover:shadow-[0_10px_30px_rgba(74,237,136,0.12)] focus:outline-none focus:ring-4 focus:ring-sync/10 active:translate-y-0"
                     >
-                        <span className="flex-1 text-center">Create a new room</span>
+                        <span className="flex-1 text-center">{t('home.createRoom')}</span>
                         <PlusIcon className="h-5 w-5 transition-transform group-hover:rotate-90" />
                     </button>
 
                     <footer className="relative mt-8 text-center text-xs text-slate-500 dark:text-[#83899e]">
-                        Developed by{' '}
+                        {t('home.developedBy')}{' '}
                         <a
                             href="https://github.com/aryankr1508"
                             className="font-semibold text-sync transition hover:text-[#79f0b3] hover:underline hover:underline-offset-4"
                             target="_blank"
                             rel="noreferrer"
                         >
-                            Aryan Kumar
+                            {t('home.authorName')}
                         </a>
                     </footer>
                 </div>

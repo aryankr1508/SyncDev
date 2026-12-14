@@ -13,10 +13,22 @@ export const toPseudoLocale = (text) =>
         return ch === ch.toUpperCase() ? mapped.toUpperCase() : mapped;
     })}]`;
 
-export const t = (key, locale = 'en') => {
+export const t = (key, paramsOrLocale = 'en', maybeLocale = 'en') => {
+    const isParams = paramsOrLocale && typeof paramsOrLocale === 'object';
+    const params = isParams ? paramsOrLocale : null;
+    const locale = isParams ? maybeLocale : (paramsOrLocale || 'en');
+
     const base = enMessages[key];
     if (!base) return key;
-    return locale === 'pseudo' ? toPseudoLocale(base) : base;
+
+    let formatted = base;
+    if (params) {
+        formatted = base.replace(/\{\{(\w+)\}\}/g, (_, name) =>
+            params[name] !== undefined && params[name] !== null ? String(params[name]) : ''
+        );
+    }
+
+    return locale === 'pseudo' ? toPseudoLocale(formatted) : formatted;
 };
 
 export const mapServerErrorCode = (errorCode, fallbackKey = 'errors.UNAUTHORIZED') =>

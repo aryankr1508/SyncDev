@@ -1,5 +1,6 @@
 import React from 'react';
 import { useAppTheme } from '../../theme/AppThemeContext';
+import { t } from '../../i18n/messages';
 import { MoonIcon, SunIcon } from './Icons';
 
 const ThemeToggle = ({ compact = false, className = '' }) => {
@@ -26,7 +27,7 @@ const ThemeToggle = ({ compact = false, className = '' }) => {
                     }`}
                 />
             </span>
-            {!compact && <span>{isDark ? 'Dark' : 'Light'} app</span>}
+            {!compact && <span>{isDark ? t('theme.darkApp') : t('theme.lightApp')}</span>}
         </button>
     );
 };

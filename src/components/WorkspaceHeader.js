@@ -1,4 +1,5 @@
 import React from 'react';
+import { t } from '../i18n/messages';
 import { getModeExperience } from '../session/modes';
 import {
     ActivityIcon,
@@ -96,7 +97,7 @@ const WorkspaceHeader = ({
                                     : 'border-slate-200 bg-white text-slate-700 hover:border-sync/60 dark:border-[#26304a] dark:bg-[#0b1125] dark:text-slate-100'
                             }`}
                         >
-                            Copilot
+                            {t('header.copilot')}
                         </button>
                     )}
                 </div>

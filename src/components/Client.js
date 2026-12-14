@@ -1,4 +1,5 @@
 import React from 'react';
+import { t } from '../i18n/messages';
 
 const AVATAR_COLORS = ['#0ea5e9', '#10b981', '#8b5cf6', '#f59e0b', '#ec4899', '#6366f1'];
 
@@ -59,13 +60,13 @@ const Client = ({
                     className="mt-1 w-full cursor-pointer bg-transparent text-[10px] font-semibold text-slate-400 outline-none dark:text-[#727991]"
                     aria-label={`Change ${username}'s role`}
                 >
-                    <option value="participant">Can edit</option>
-                    <option value="observer">Read only</option>
+                    <option value="participant">{t('client.canEdit')}</option>
+                    <option value="observer">{t('client.readOnly')}</option>
                 </select>
             ) : (
                 isCurrent && (
                     <span className="mt-0.5 block text-[10px] text-slate-400 dark:text-[#727991]">
-                        You
+                        {t('common.you')}
                     </span>
                 )
             )}

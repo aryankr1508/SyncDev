@@ -1,4 +1,5 @@
 import React from 'react';
+import { t } from '../i18n/messages';
 import { getModeExperience } from '../session/modes';
 import BrandLogo from './ui/BrandLogo';
 import Client from './Client';
@@ -58,7 +59,7 @@ const RoomSidebar = ({
                 </span>
                 <span className="relative min-w-0">
                     <strong className="block truncate text-[11px] text-slate-800 dark:text-white">
-                        {experience.shortLabel} room
+                        {t('sidebar.roomLabel', { label: experience.shortLabel })}
                     </strong>
                     <span className="mt-0.5 block truncate text-[9px] text-slate-500 dark:text-[#8c95aa]">
                         {experience.workspaceGoal}
@@ -82,7 +83,7 @@ const RoomSidebar = ({
             <section className="relative min-h-0 flex-1">
                 <div className="mb-3 flex items-center justify-between">
                     <h2 className="text-[11px] font-bold uppercase tracking-[0.2em] text-slate-500 dark:text-[#9299ae]">
-                        In this room
+                        {t('sidebar.inThisRoom')}
                     </h2>
                     <span className="min-w-8 rounded-full bg-sync/[0.08] px-2.5 py-1 text-center text-[11px] font-bold text-slate-500 dark:bg-white/[0.05] dark:text-white/85">
                         {clients.length}
@@ -116,14 +117,14 @@ const RoomSidebar = ({
                     className="group flex h-[54px] items-center justify-center gap-3 rounded-xl bg-[linear-gradient(100deg,#35de82,#31e895)] text-sm font-bold text-[#041912] shadow-[0_10px_28px_rgba(49,218,139,0.22)] transition duration-200 hover:-translate-y-0.5 hover:brightness-105 focus:outline-none focus:ring-4 focus:ring-sync/15 active:translate-y-0"
                 >
                     <CopyIcon className="h-[18px] w-[18px] transition-transform group-hover:scale-110" />
-                    Copy room ID
+                    {t('sidebar.copyRoomId')}
                 </button>
                 <button
                     type="button"
                     onClick={onLeave}
                     className="group flex h-[54px] items-center justify-center rounded-xl border border-slate-300 bg-white px-5 text-sm font-semibold text-slate-700 transition hover:border-rose-400/40 hover:bg-rose-50 hover:text-rose-600 focus:outline-none focus:ring-4 focus:ring-rose-400/10 dark:border-[#303a55] dark:bg-[#080f22]/80 dark:text-white/85 dark:hover:bg-rose-400/[0.06] dark:hover:text-white"
                 >
-                    <span className="flex-1 text-center">Leave room</span>
+                    <span className="flex-1 text-center">{t('sidebar.leaveRoom')}</span>
                     <ExitIcon className="h-[18px] w-[18px] text-rose-500 transition-transform group-hover:translate-x-0.5" />
                 </button>
             </div>

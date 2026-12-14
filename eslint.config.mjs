@@ -2,21 +2,10 @@ import i18nextPlugin from 'eslint-plugin-i18next';
 
 export default [
     {
-        ignores: ['services/**', 'node_modules/**', 'dist/**', 'tests/**'],
+        ignores: ['services/**', 'node_modules/**', 'dist/**', 'tests/**', 'src/**/*.test.js', 'src/setupTests.js'],
     },
     {
         files: ['src/**/*.js', 'src/**/*.jsx'],
-        languageOptions: {
-            ecmaVersion: 'latest',
-            sourceType: 'module',
-            parserOptions: {
-                ecmaFeatures: { jsx: true },
-            },
-        },
-        rules: {},
-    },
-    {
-        files: ['src/components/AdminDashboardPanel.js', 'src/ui/**/*.js'],
         plugins: {
             i18next: i18nextPlugin,
         },

@@ -23,6 +23,7 @@ import {
     getModeThemeStyle,
 } from '../session/modes';
 import { useAppTheme } from '../theme/AppThemeContext';
+import { t } from '../i18n/messages';
 import { copyText } from '../utils/clipboard';
 import {
     forgetRoomUser,
@@ -496,20 +497,20 @@ const EditorPage = () => {
                                 type="submit"
                                 className="rounded-lg bg-sync px-2.5 py-1 text-[10px] font-extrabold text-[#062015]"
                             >
-                                Apply
+                                {t('editor.apply')}
                             </button>
                             <button
                                 type="button"
                                 onClick={() => setInlineEditOpen(false)}
                                 className="text-xs text-slate-400"
                             >
-                                Esc
+                                {t('editor.esc')}
                             </button>
                         </form>
                     )}
                     {ghostSuggestion && (
                         <div className="mx-3 mb-2 flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px] text-slate-600 dark:border-[#29344e] dark:bg-[#0a1024] dark:text-slate-300 sm:mx-5">
-                            <span className="truncate">Ghost FIM: {ghostSuggestion}</span>
+                            <span className="truncate">{t('editor.ghostFim', { suggestion: ghostSuggestion })}</span>
                             <div className="flex shrink-0 gap-1.5">
                                 <button
                                     type="button"
@@ -520,14 +521,14 @@ const EditorPage = () => {
                                     }}
                                     className="rounded bg-sync px-2 py-0.5 text-[10px] font-bold text-[#062015]"
                                 >
-                                    Tab · Accept
+                                    {t('editor.tabAccept')}
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setGhostSuggestion('')}
                                     className="text-[10px] text-slate-400"
                                 >
-                                    Dismiss
+                                    {t('editor.dismiss')}
                                 </button>
                             </div>
                         </div>
@@ -587,7 +588,7 @@ const EditorPage = () => {
 
                     {source.trim() && PREVIEW_LANGUAGES.has(effectiveLanguage) && effectiveLanguage !== 'jsx' && (
                         <details className="mx-3 mt-4 max-h-[32vh] shrink-0 overflow-auto rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs dark:border-[#293149] dark:bg-[#080e20] sm:mx-5">
-                            <summary className="cursor-pointer font-bold text-slate-700 dark:text-slate-200">Sandboxed web preview</summary>
+                            <summary className="cursor-pointer font-bold text-slate-700 dark:text-slate-200">{t('editor.webPreview')}</summary>
                             <iframe title="Sandboxed web preview" sandbox="allow-scripts" srcDoc={previewDocument} className="mt-3 h-48 w-full rounded-lg border border-slate-200 bg-white dark:border-[#293149]" />
                         </details>
                     )}
