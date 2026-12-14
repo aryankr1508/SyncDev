@@ -66,11 +66,21 @@ export default defineConfig(({ mode }) => {
             outDir: 'services/SyncDev.Gateway/wwwroot',
             emptyOutDir: true,
         },
+        resolve: {
+            alias: {
+                'react/jsx-runtime': 'react/jsx-runtime.js',
+            },
+        },
         test: {
             environment: 'jsdom',
             globals: true,
             setupFiles: './src/setupTests.js',
             include: ['src/**/*.test.js'],
+            server: {
+                deps: {
+                    inline: [/@radix-ui/],
+                },
+            },
         },
     };
 });

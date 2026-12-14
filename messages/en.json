@@ -1,0 +1,16 @@
+{
+  "common.loading": "Loading workspace...",
+  "common.refresh": "Refresh",
+  "common.close": "Close",
+  "admin.title": "Workspace Operations & Cost",
+  "admin.subtitle": "Read-only tenant metrics from durable run, usage, and outbox ledgers",
+  "admin.plan": "Plan",
+  "admin.outboxPending": "Pending Outbox",
+  "admin.aiRuns": "AI Runs (30d)",
+  "admin.executions": "Sandbox Runs (30d)",
+  "admin.estimatedCost": "Estimated Cost (USD)",
+  "admin.unavailable": "Admin metrics unavailable for this workspace.",
+  "errors.MAINTENANCE_READ_ONLY": "SyncDev is currently in read-only maintenance mode.",
+  "errors.RATE_LIMITED": "Too many requests. Please try again in a moment.",
+  "errors.UNAUTHORIZED": "Please sign in to continue."
+}
