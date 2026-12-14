@@ -108,13 +108,17 @@ public sealed partial class PistonBootstrapHostedService : BackgroundService
                         stoppingToken);
                     LogPackageInstallAttempt(_logger, language, version, (int)resp.StatusCode);
                 }
-                catch (Exception ex) when (ex is not OperationCanceledException)
+                catch (Exception ex) when (
+                    ex is not OperationCanceledException ||
+                    !stoppingToken.IsCancellationRequested)
                 {
                     LogBootstrapSkipped(_logger, ex);
                 }
             }
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex) when (
+            ex is not OperationCanceledException ||
+            !stoppingToken.IsCancellationRequested)
         {
             LogBootstrapSkipped(_logger, ex);
         }
