@@ -657,7 +657,7 @@ const EditorPage = () => {
                         }
                         roomId={roomId}
                         hostKey={roomSession?.hostKey || ''}
-                        clientId={clientId}
+                        clientId={socket?.id || roomSession?.clientId || ''}
                         clientToken={roomSession?.clientToken || ''}
                         session={session}
                         clients={clients}
