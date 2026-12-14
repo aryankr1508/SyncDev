@@ -161,8 +161,9 @@ SyncDev/
 | Agents | Microsoft Agent Framework (`Microsoft.Agents.AI` + workflows) |
 | MCP | `ModelContextProtocol` + `ModelContextProtocol.AspNetCore` |
 | Evals | `Microsoft.Extensions.AI.Evaluation` (+ Quality, Reporting) + deterministic sandbox evaluators |
+| Search | Knowledge search behind `IKnowledgeSearch` (`HybridSearchService` default on pgvector + FTS); Azure AI Search optional adapter |
 | Orchestration | Aspire (dev and `azd` deploy), OpenTelemetry everywhere |
-| Frontend | React → **Vite** build into Gateway `wwwroot`. CodeMirror 5 now; **CodeMirror 6** (needed for multi-file, inline diff, Yjs) in Phase 7 |
+| Frontend | Next.js App Router (static export into Gateway `wwwroot`), React 19, CodeMirror 6, Radix/shadcn-style UI, `next-intl` *(migrating from React + Vite + CodeMirror 5 in Phase 10)* |
 
 Pin every package to an exact version in Phase 0 after checking current GA releases. Agent Framework, MCP SDK and Anthropic SDK move fast.
 
@@ -294,18 +295,19 @@ Covers problems, rubrics, course material, language docs, opt-in resolved incide
 ## 7. Roadmap
 Part-time sizing (~10–15 h/week). Every phase ends with green CI and a `projectstate.md` update.
 
-| Phase | Goal | Deliverables | Exit criteria | Est. |
-| :--- | :--- | :--- | :--- | :--- |
-| **0 Foundations** | Platform skeleton | .NET 10 SDK; branch `Aryan/dotnet10-platform`; solution + CPM + lockfiles; AppHost (Postgres+pgvector, Redpanda, Ollama, Piston); `Contracts`, `Messaging` (outbox/inbox, Kafka + InMemory), `ServiceDefaults`; CI | `aspire run` starts everything; sample event flows Gateway → Kafka → consumer with a trace | 1–2 wk |
-| **1 Gateway parity** | .NET serves today's client | Fresh EF Core 10 baseline (`core` schema, clean 7-day cutover; Node and .NET do not share live data during transition); `RoomSyncController` with every `/api/room-sync` action; contract parity tests ported from Jest and smoke tests | React app works unchanged against the Gateway | 2 wk |
-| **2 Real-time + Execution service** | First real service split | SignalR `RoomHub` + client transport; Execution service (gRPC Run/Evaluate, Piston, adds C#); server-verified evaluation; `room.events` + `execution.results` topics; revisions + replay API | Two-client SignalR collaboration; Verified results; replay works | 3 wk |
-| **3 Cutover** | One stack in production | Deploy (§8); switch domain; remove Node backend (`server.js`, `api/`, `server/`, `vercel.json`, Node backend tests and deps); Vite build; update `AGENTS.md` + CI | Production on .NET; Vercel idle as rollback for one release | 1–2 wk |
-| **4 Product core** | A product, not a demo | OIDC accounts, workspaces, problem library, replay scrubber, Razor reports with signed share links, manual scorecards | Host signs in → problem → interview → replay → shared report | 3 wk |
-| **5 Intelligence + Copilot** | The headline AI features | Intelligence service; **Model Hub (BYO keys, test, routes, fallback, budgets)**; **Copilot Ask + Edit** with per-hunk apply; ghost completions; Ctrl+K; fix chips; AI policy per room; OTel GenAI; first evals | Paste a key and switch models live; chat edits code with undo; works offline on Ollama | 3–4 wk |
-| **6 Knowledge (RAG)** | Grounded AI | Knowledge service, ingestion via Kafka, hybrid search over gRPC, `@docs`, citations, knowledge-base UI | Tutor answers cite sources; isolation tests pass | 2 wk |
-| **7 Agents + wow layer** | Multi-agent orchestration | Copilot **Agent mode**; Fix & Verify; Evidence Panel; **Live Interviewer Copilot**; **Replay Chapters**; shared threads; CodeMirror 6 + multi-file projects | Agent returns only verified patches; chapters render on replay | 4 wk |
-| **8 MCP + Integrations service** | Plugs into other systems | MCP server + PATs; MCP client (Learn, GitHub → "Debug from GitHub"); Integrations service (signed webhooks, Slack app); public API + generated .NET client; `samples/AtsWebhookReceiver`; azd profile | Claude Desktop drives a room; ATS sample ingests a signed scorecard | 3 wk |
-| **9 Growth + showcase** | Ready to show | Problem Generator, training paths, skill portfolios, analytics; README + architecture diagram, ADR index, demo video | A stranger can clone, `aspire run`, and follow the demo | 2–3 wk |
+| Phase | Status | Goal | Deliverables | Exit criteria | Est. |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **0 Foundations** | Done | Platform skeleton | .NET 10 SDK; branch `Aryan/dotnet10-platform`; solution + CPM + lockfiles; AppHost (Postgres+pgvector, Redpanda, Ollama, Piston); `Contracts`, `Messaging` (outbox/inbox, Kafka + InMemory), `ServiceDefaults`; CI | `aspire run` starts everything; sample event flows Gateway → Kafka → consumer with a trace | 1–2 wk |
+| **1 Gateway parity** | Done | .NET serves today's client | Fresh EF Core 10 baseline (`core` schema, clean 7-day cutover; Node and .NET do not share live data during transition); `RoomSyncController` with every `/api/room-sync` action; contract parity tests ported from Jest and smoke tests | React app works unchanged against the Gateway | 2 wk |
+| **2 Real-time + Execution service** | Done | First real service split | SignalR `RoomHub` + client transport; Execution service (gRPC Run/Evaluate, Piston, adds C#); server-verified evaluation; `room.events` + `execution.results` topics; revisions + replay API | Two-client SignalR collaboration; Verified results; replay works | 3 wk |
+| **3 Cutover** | Done | One stack in production | Deploy (§8); switch domain; remove Node backend (`server.js`, `api/`, `server/`, `vercel.json`, Node backend tests and deps); Vite build; update `AGENTS.md` + CI | Production on .NET; Vercel idle as rollback for one release | 1–2 wk |
+| **4 Product core** | Done | A product, not a demo | OIDC accounts, workspaces, problem library, replay scrubber, Razor reports with signed share links, manual scorecards | Host signs in → problem → interview → replay → shared report | 3 wk |
+| **5 Intelligence + Copilot** | Done | The headline AI features | Intelligence service; **Model Hub (BYO keys, test, routes, fallback, budgets)**; **Copilot Ask + Edit** with per-hunk apply; ghost completions; Ctrl+K; fix chips; AI policy per room; OTel GenAI; first evals | Paste a key and switch models live; chat edits code with undo; works offline on Ollama | 3–4 wk |
+| **6 Knowledge (RAG)** | Done | Grounded AI | Knowledge service, ingestion via Kafka, hybrid search over gRPC, `@docs`, citations, knowledge-base UI | Tutor answers cite sources; isolation tests pass | 2 wk |
+| **7 Agents + wow layer** | In progress | Multi-agent orchestration | Copilot **Agent mode**; Fix & Verify; Evidence Panel; **Live Interviewer Copilot**; **Replay Chapters**; shared threads; CodeMirror 6 + multi-file projects | Agent returns only verified patches; chapters render on replay | 4 wk |
+| **8 MCP + Integrations service** | In progress | Plugs into other systems | MCP server + PATs; MCP client (Learn, GitHub → "Debug from GitHub"); Integrations service (signed webhooks, Slack app); public API + generated .NET client; `samples/AtsWebhookReceiver`; azd profile | Claude Desktop drives a room; ATS sample ingests a signed scorecard | 3 wk |
+| **9 Growth + showcase** *(depends on Phase 10 for the demo)* | Not started | Ready to show | Problem Generator, training paths, skill portfolios, analytics; README + architecture diagram, ADR index, demo video | A stranger can clone, `aspire run`, and follow the demo | 2–3 wk |
+| **10 Next.js + UI refresh + i18n** | Not started | Modern UI, i18n, and platform polish | Next.js App Router (`output: 'export'` into Gateway `wwwroot`), React 19, CodeMirror 6, design tokens, Radix/`src/ui/` + Lucide, `next-intl` + lint literal check; plus §14 review additions | Every screen uses tokens + `src/ui/` + i18n; zero literal strings; Vitest + build green | 2–3 wk |
 
 **Minimum pitchable cut:** Phases 0–5 plus Copilot Agent mode and the MCP server. That's already microservices + Kafka + BYO models + AI chat editing + MCP.
 
@@ -323,7 +325,7 @@ Free-tier limits change. Re-verify at Phase 3 and record the decision as an ADR.
 ---
 
 ## 9. Seven-minute demo script
-1. **Model Hub.** Paste an Anthropic or OpenAI key, click Test, and route `agent` to it. The fallback is local Ollama. use this nemotron key as of now - [NVIDIA key removed - stored in .env.local]
+1. **Model Hub.** Paste an Anthropic, OpenAI, or NVIDIA key (key comes from `NVIDIA_API_KEY` / the Model Hub UI, never from files in git), click Test, and route `agent` to it. The fallback is local Ollama.
 2. **Interview.** Create a room from a problem with candidate AI set to `hints-only`. The candidate types and ghost completions appear. The host's **Live Interviewer Copilot** suggests a follow-up question.
 3. **Verified.** The candidate runs tests and sees **Verified 4/6** with hidden inputs invisible. A prompt-injection attempt in a code comment gets nothing.
 4. **Copilot in a debugging room.** In Agent mode: "make the failing tests pass". Cards stream (plan → edit → run → 6/6), then per-hunk accept, then undo, then accept again.
@@ -390,3 +392,31 @@ BYO keys keep AI cost off our margin.
 | BYO key leakage / SSRF | Envelope encryption, write-only keys, egress guard, security review |
 | Concurrent human + AI edits | Snippet-anchored hunks + revision checks; CodeMirror 6 + Yjs CRDT as the upgrade path |
 | Free hosting disappears | Everything in one `compose.yaml`; Event Hubs/Azure profile as the managed alternative |
+
+---
+
+## 13. Status snapshot (2026-12-14)
+
+- **Done:** Phases 0–6; Phase 7 run engine (`AiRunWorker`, leases, resume cap, one-active-run index), 7 workflows in `AgentWorkflows.cs` (hand-written, not Agent Framework), server-verified proposals (`VerifyProposal`, `code_sha256`), Copilot Agent UI, Evidence Panel, AI Chapters, hardening slice A (per-service JWT keys, error mapping, Piston bootstrap, OTel spans, evals project, security regression tests); multi-file backend actions (`save-file`/`delete-file`/`list-files`/`get-file`); Phase 8 step 1 PAT tokens + MCP allowlist.
+- **Verified last:** 116 unit + 4 evals + 10 integration tests (commit `e9291a2`).
+- **Left in Phase 7:** File tree wired into the editor (`t07`), CodeMirror 6 migration, shared/private threads check.
+- **Left in Phase 8 / Phase 9 + §11:** Remaining Phase 8 items (MCP server `/mcp` + 8 tools, MCP client Learn/GitHub, real `SyncDev.Integrations` webhooks + Slack, `shared/SyncDev.Client`, `samples/AtsWebhookReceiver`, `azure.yaml` `azd` profile) and Phase 9 + §11 SaaS items remain not started.
+- **Known gaps:** `package.json` uses `^` ranges (org rule: exact pins); Piston `.NET` is 5.0; per-service keys still derived from one root secret.
+
+---
+
+## 14. Additions after review
+
+| Item | Goal | Deliverables | Exit criteria |
+| :--- | :--- | :--- | :--- |
+| **Phase 10 — Next.js migration + UI refresh + i18n** | Modern UI, full i18n, design system consistency | Port `src/` to Next.js App Router (`output: 'export'` copied into `services/SyncDev.Gateway/wwwroot`), React 19 (TypeScript optional per file), CodeMirror 6, design tokens (CSS variables for colour, spacing, radius, type scale; light/dark), Radix primitives in local `src/ui/` (`Button`, `Dialog`, `DropdownMenu`, `Tabs`, `Tooltip`, `Toast`, `Popover`), Lucide icons only, consistent layout shell; `next-intl` with `[locale]` route + `messages/<lang>.json` (`en` first), ESLint literal-string rule as error in CI, pseudo-locale test, stable server error codes mapped client-side *(verify `next-intl` static-export support at pinned version first)*. | Every screen uses tokens + `src/ui/` components; lint finds zero literal strings; Vitest + `next build` green |
+| **Admin dashboard (workspace admins)** | Read-only operational & cost visibility per tenant | Workspace-admin dashboard over existing `ai_runs`, `ai_run_steps`, and `usage_ledger`: AI runs (status, duration, model, tokens, failures), usage ledger/cost per room and per workspace, outbox/DLQ health. Read-only, tenant-scoped, aggregates only. | Admin sees tenant-scoped run, cost, and outbox/DLQ metrics; non-admins/other tenants blocked |
+| **Seed script + cost tracker** | One-command local demo data + per-run cost tracking | `dotnet run --project tools/SyncDev.Seed` builds demo workspace/problems/rooms against local hosts only (refuses non-local hosts); per-run/per-room cost tracker from `usage_ledger` using a configurable model price table. | Seed populates local demo cleanly and refuses non-local DBs; cost tracker computes per-run/per-room cost |
+| **Security extras (TOTP 2FA + maintenance switch)** | Stronger local auth and safe operational freeze | TOTP 2FA for local accounts (RFC 6238, hashed recovery codes, rate-limited verify, audit events); read-only maintenance switch (config/admin flag) where Gateway middleware returns `503` + correlation ID for state-changing requests while reads keep working. | TOTP enroll/verify/recovery + rate-limit tests pass; maintenance mode blocks writes (`503`) and allows reads |
+| **Agent Framework migration** | Standardize orchestrator/workers on `Microsoft.Agents.AI` | Migrate `AgentWorkflows.cs` onto `Microsoft.Agents.AI` (exact GA pin): one orchestrator agent per run that plans and delegates to worker agents (repro, diagnose, fix, analysts, drafter) with role-scoped tools; keep `ai_runs`/`ai_run_steps` durable state and all §6 invariants (hidden tests never in Intelligence, proposals only, untrusted fences). | Existing workflow tests pass unchanged + new orchestrator/worker tests pass |
+| **Pluggable Knowledge search** | Decouple RAG search behind an interface with Azure option | `IKnowledgeSearch` in `SyncDev.Knowledge` with `HybridSearchService` as default and an Azure AI Search adapter (config-selected per deployment); workspace/visibility/scope filters enforced in every adapter query; cross-tenant isolation tests per adapter; adapter disabled when `LocalModelsOnly` is on. *(Vertex AI / Discovery Engine not planned unless a customer requires it.)* | Both adapters pass `KnowledgeRagTests` and cross-tenant isolation tests; local-only mode disables cloud search |
+
+### Frontend framework decision (Next.js static export)
+- **Choice:** Next.js App Router (exact pinned version) built with `output: 'export'` and copied into `services/SyncDev.Gateway/wwwroot`, keeping `SyncDev.Gateway` as the sole public server (§6.6) so auth, cookies, CSRF, and deployment topology stay unchanged without adding a Node runtime tier.
+- **Static export constraints:** No Next.js API routes, Server Actions, or Next middleware (all APIs stay in Gateway); dynamic routes such as `/editor/[roomId]` are client-rendered with Gateway `MapFallbackToFile` serving the shell; local dev runs `next dev` on `:3000` with rewrites to Gateway on `:5001` for `/api`, `/hubs`, and `/mcp`. *(Later option only if SSR/SEO is required: run Next as a Node server behind Gateway via YARP, never exposed directly, recorded as an ADR.)*
+- **Testing & migration order:** Keep Vitest + Testing Library (`npm run verify` becomes `vitest run && next build`). Migrate in order: scaffold Next app beside `src/` → shared `src/ui/` + tokens + `next-intl` → move pages one by one (landing, editor, workspace hub, reports views) → delete Vite config and `src/` entry when parity tests pass. *(Update `AGENTS.md` runtime-flow note when the migration lands.)*
