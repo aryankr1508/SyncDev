@@ -1,42 +1,50 @@
 # SyncDev
 
-A replayable collaborative engineering room built with React (Vite), Tailwind CSS, CodeMirror, ASP.NET Core 10 microservices, SignalR, gRPC, EF Core 10 (PostgreSQL + pgvector), Redpanda/Kafka, and isolated Piston sandboxes.
+SyncDev is a replayable collaborative coding room and verified evaluation platform built with **ASP.NET Core 10 microservices**, **SignalR**, **gRPC**, **EF Core 10 (PostgreSQL + pgvector)**, **Redpanda/Kafka**, **isolated Piston sandboxes**, **Ollama / BYO AI Model Hub**, **MCP**, and a **React + CodeMirror 6 + Tailwind CSS** frontend.
 
-## Features
+## Architecture
 
-- Private rooms with unguessable host credentials (`CryptographicOperations.FixedTimeEquals`)
-- Host, participant, and observer roles with live permission changes and session-takeover protection
-- Real-time SignalR synchronization (`/hubs/room`) with HTTP `/api/room-sync` fallback
-- Server-verified evaluation via `SyncDev.Execution` gRPC + Piston (`SHA-256` code/test hashes, hidden-test redaction) across Python, Java, C, C++, C#, JavaScript, TypeScript, Go, Rust, PHP, Ruby, and SQLite SQL, plus fast in-browser JS execution
-- Named checkpoints, full event timeline replay (`/api/rooms/{roomId}/replay`), and host-only source restore
-- Interview, training, and debugging room modes (`src/session/modes.js`) with downloadable Markdown reports
-- Transactional outbox/inbox messaging (`Confluent.Kafka` / Redpanda + `InMemory` lite profile) and OpenTelemetry instrumentation via .NET Aspire
+```mermaid
+flowchart LR
+    Browser["React + CodeMirror 6 SPA"] -->|HTTPS / SignalR / MCP| Gateway["SyncDev.Gateway (MVC + SignalR + Reports)"]
+    Gateway -->|gRPC + Service JWT| Execution["SyncDev.Execution"]
+    Gateway -->|gRPC + Service JWT| Intelligence["SyncDev.Intelligence (Copilot, Agents, MCP)"]
+    Gateway -->|gRPC + Service JWT| Knowledge["SyncDev.Knowledge (pgvector + FTS / Azure AI Search)"]
+    Execution -->|Isolated Network| Piston["Piston Sandbox"]
+    Gateway -->|Outbox -> Kafka| Redpanda["Redpanda (Kafka)"]
+    Redpanda -->|Inbox Consumers| Knowledge
+    Redpanda -->|Inbox Consumers| Integrations["SyncDev.Integrations (Webhooks + Slack)"]
+    Gateway & Execution & Intelligence & Knowledge & Integrations --> Postgres[("PostgreSQL 17 + pgvector")]
+```
 
-## Run locally
+## Services & Projects
 
-Requirements: Node.js 20, .NET SDK 10 (`global.json`), and Docker Desktop (for Postgres/Redpanda/Piston).
+- `services/SyncDev.Gateway`: Public entry point (`core` schema), room sync, SignalR `/hubs/room`, OIDC/Cookie + TOTP auth, workspaces, problems, scorecards, Razor reports, entitlements/metering, `/status`, `/mcp` proxy.
+- `services/SyncDev.Execution`: Isolated code execution & SHA-256 verified evaluations (`execution` schema) over gRPC + Piston.
+- `services/SyncDev.Intelligence`: BYO Model Hub, Copilot (Ask / Edit / Agent), durable `ai_runs` worker, `ProblemGeneratorWorkflow`, MCP server (`/mcp` with 8 PAT-scoped tools), SSRF-guarded MCP client (`ai` schema).
+- `services/SyncDev.Knowledge`: Hybrid pgvector + full-text RRF search (`IKnowledgeSearch` with optional `AzureAiSearchService`) and Kafka ingestion (`knowledge` schema).
+- `services/SyncDev.Integrations`: Signed `HMAC-SHA256` webhook dispatcher with exponential retries & DLQ + Slack slash/events handler (`integrations` schema).
+- `shared/SyncDev.Client`: Typed `.NET` client SDK for Gateway REST & MCP APIs.
+- `samples/AtsWebhookReceiver`: Sample minimal ASP.NET Core webhook consumer verifying `X-SyncDev-Signature-256`.
+- `tools/SyncDev.Seed`: Local-only demo database seeder (refuses non-local Postgres hosts).
+
+## Quickstart
+
+Requirements: Node.js 20+, .NET SDK 10 (`global.json`), and Docker Desktop.
 
 ```bash
 npm ci
 npm run verify
-dotnet run --project SyncDev.AppHost
-# Low-RAM local profile (InMemory messaging, no Ollama):
-dotnet run --project SyncDev.AppHost -- --AppHost:Profile=lite
+dotnet restore SyncDev.slnx --locked-mode
+dotnet build SyncDev.slnx -c Release --no-restore
+dotnet test SyncDev.slnx -c Release --no-build --filter "Category!=Integration"
+dotnet test tests/SyncDev.Evals/SyncDev.Evals.csproj -c Release --no-build
 ```
 
-For Vite hot-reload frontend development against a running Gateway (`localhost:5001`):
+Run the full distributed stack locally with .NET Aspire:
 
 ```bash
-npm start
+dotnet run --project SyncDev.AppHost
+# Or low-RAM mode (InMemory messaging, no Ollama/Piston):
+dotnet run --project SyncDev.AppHost -- --AppHost:Profile=lite
 ```
-
-## Verification commands
-
-- `npm run verify` — runs Vitest unit suite and builds the Vite bundle into `services/SyncDev.Gateway/wwwroot`
-- `dotnet build SyncDev.slnx -c Release` — builds all services, contracts, Aspire AppHost, and tests (`TreatWarningsAsErrors`)
-- `dotnet test SyncDev.slnx -c Release --filter "Category!=Integration"` — runs .NET unit & endpoint contract tests
-- `dotnet test SyncDev.slnx -c Release --filter "Category=Integration"` — runs Testcontainers Postgres + Redpanda integration tests
-
-## Deployment
-
-See [deploy/README.md](deploy/README.md) for the single-VM Caddy + Docker Compose stack (`deploy/compose.yaml`) and Azure Container Apps Bicep template (`deploy/azure/main.bicep`).

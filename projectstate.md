@@ -6,7 +6,7 @@
 
 ## 1. Status
 
-- **Current Phase:** Phase 7 — Agent Orchestration & Workflows (**COMPLETE**)
+- **Current Phase:** Phases 0–9 + SaaS Core & Phase 10 UI Foundation (**COMPLETE**; Next.js App Router page-by-page migration remains next in Phase 10)
 - **Active Branch:** `Aryan/dotnet10-platform`
 - **Production Stack:** Unified .NET 10 platform (`SyncDev.Gateway` serving Vite React SPA, OIDC/Cookie accounts, Multi-tenant Workspaces + Problem Library, SignalR `/hubs/room`, REST + Razor Shareable Reports, Copilot & Model Hub APIs; `SyncDev.Intelligence` gRPC + Model Hub + `Microsoft.Extensions.AI` router; `SyncDev.Execution` gRPC + Piston; `SyncDev.Integrations` / `Knowledge`).
 - **Canonical Plan:** [plan.md](plan.md) (SyncDev v3 — .NET 10 Microservices + Kafka/Redpanda + gRPC + SignalR + AI/RAG/MCP; §11 SaaS/Embedded/Self-Hosted architecture)
@@ -38,7 +38,7 @@
 - **Gateway (`services/SyncDev.Gateway/`):** `Program.cs`, `appsettings.json`, `Services/RoomSyncService.cs`, `Controllers/` (`CopilotController`, `ModelHubController`, `KnowledgeController` + Phase 1–4 controllers)
 - **Frontend UI (`src/`):** `src/components/CopilotDrawer.js` (+ `.test.js`), `src/components/WorkspaceHubBar.js`, `src/components/WorkspaceHeader.js`, `src/components/OutputPanel.js`, `src/Pages/EditorPage.js`, `src/utils/productApi.js`, `src/utils/signalrRoomTransport.js`
 - **AppHost & Tooling (`SyncDev.AppHost/`, root):** `SyncDev.AppHost.csproj` (`UserSecretsId`, VS MSBuild `DcpDir`/`AspireDashboardDir` fallback), `Program.cs` (`syncdev-piston:/piston/packages`, `full`/`lite` profiles), `appsettings.json`, `vite.config.js` (Chokidar v4 RegExp `watch.ignored` for `.vs`/`bin`/`obj`)
-- **Tests:** `src/**/*.test.js` (18 Vitest files, 68 tests); `tests/SyncDev.UnitTests/` (74 tests incl. `AgentWorkflowsTests`, `KnowledgeRagTests`, `SecurityHardeningRegressionTests`, `IntelligenceAndCopilotTests`); `tests/SyncDev.IntegrationTests/` (6 Testcontainers Postgres + Redpanda tests incl. `KnowledgePostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`, `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`).
+- **Tests:** `src/**/*.test.js` (22 Vitest files, 86 tests); `tests/SyncDev.UnitTests/` (126 tests incl. `Phase8McpAndIntegrationsTests`, `Phase9GrowthAndSaaSTests`, `AgentWorkflowsTests`, `KnowledgeRagTests`, `SecurityHardeningRegressionTests`); `tests/SyncDev.Evals/` (4 eval tests); `tests/SyncDev.IntegrationTests/` (Testcontainers Postgres + Redpanda tests).
 
 ---
 
@@ -85,9 +85,10 @@
 
 ## 7. Verification & Caveats
 
-- **`npm run verify` (`vitest run && vite build`):** **PASS** (`18 test files, 68 passed`; 500 modules built into `services/SyncDev.Gateway/wwwroot`).
-- **`dotnet build SyncDev.slnx --no-restore -c Release --disable-build-servers`:** **PASS** (12 projects, 0 Warnings, 0 Errors).
-- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category!=Integration"`:** **PASS** (`74 passed, 0 failed, 0 skipped` incl. `AgentWorkflowsTests`, `KnowledgeRagTests`, `SecurityHardeningRegressionTests`).
+- **`npm run verify` (`vitest run && vite build`):** **PASS** (`22 test files, 86 passed`; 396 modules built into `services/SyncDev.Gateway/wwwroot` with CodeMirror 6 + `EditorPage` lazy chunk).
+- **`dotnet build SyncDev.slnx --no-restore -c Release`:** **PASS** (16 projects, 0 Warnings, 0 Errors).
+- **`dotnet test tests/SyncDev.UnitTests -c Release --no-build`:** **PASS** (`126 passed, 0 failed, 0 skipped`).
+- **`dotnet test tests/SyncDev.Evals -c Release --no-build`:** **PASS** (`4 passed, 0 failed, 0 skipped`).
 - **t01:** Fixed failing unit test `StartRunRejectsSecondActiveRunForSameRoom` - root cause: EF Core InMemory provider query tracking issue in `IntelligenceGrpcService.StartRun` active-run query; fix: added `.AsNoTracking()` to the query ensuring the InMemory provider correctly finds active runs per room.
 - **t02:** Generated EF migration ai_runs_one_active_per_room_idx and mapped Postgres 23505 to ResourceExhausted; added integration test (note: Docker unavailable)
 - **t03:** Committed remaining uncommitted Slice A files as ONE commit after running the full gate (git status, explicit path staging, dotnet build, dotnet test unit+Evals, commit "Phase 7 hardening slice A")
@@ -102,7 +103,7 @@
 
 ## 8. Next Step
 
-Begin **Phase 8 — MCP + Integrations Service**:
+Complete **Phase 10 — Next.js App Router (`output: 'export'`) page-by-page migration** (scaffold Next.js App Router + `React 19` + `next-intl` `[locale]` beside `src/` using `src/styles/tokens.css`, `src/ui/`, `messages/en.json`, and `AdminDashboardPanel`, migrate routes one by one, and remove Vite when parity tests pass). Also run `tests/SyncDev.IntegrationTests` against Docker Desktop.
 - `/mcp` server with scoped, hashed PATs (`get_room_state`, `get_problem`, `list_checkpoints`, `run_code`, `run_visible_tests`, `propose_edit`, `create_checkpoint`, `search_knowledge`) + workspace MCP client allowlist + signed webhooks / `SyncDev.Integrations` workflows.
 
 **Open follow-ups (execution):** (a) idempotent Piston runtime bootstrap on startup (AppHost + compose) instead of manual `POST /api/v2/packages`; (b) install the remaining runtimes (Go, Rust, PHP, Ruby, Kotlin, SQLite) and verify every language in `PistonExecutionRunner.LanguageSpecs`; (c) Piston's `dotnet` is 5.0 (newer C# features will not compile); (d) Gateway `ExecuteController` maps every gRPC failure to the same 503 message, which hides root causes.
