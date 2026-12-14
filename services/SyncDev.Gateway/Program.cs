@@ -142,6 +142,20 @@ builder.Services.AddRateLimiter(options =>
             });
     });
 
+    options.AddPolicy(PublicController.PublicStatusRateLimitPolicy, httpContext =>
+    {
+        var remoteIp = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            $"pub-status:{remoteIp}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+                AutoReplenishment = true,
+            });
+    });
+
     // Copilot agent run rate limit: 5 runs/min per (authenticated client id + room id), never by IP
     options.AddPolicy("copilot-run", httpContext =>
     {
