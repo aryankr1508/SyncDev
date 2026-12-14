@@ -13,7 +13,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.AddSyncDevServiceDefaults();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddHttpClient("webhook-outbound", c => c.Timeout = TimeSpan.FromSeconds(10))
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+    .ConfigurePrimaryHttpMessageHandler(() => WebhookService.CreateSafeSocketsHttpHandler(builder.Environment.IsDevelopment()));
 
 if (builder.Configuration.GetConnectionString("syncdev") is { Length: > 0 } syncdevConn)
 {

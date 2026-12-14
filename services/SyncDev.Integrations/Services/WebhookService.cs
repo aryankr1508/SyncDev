@@ -255,23 +255,110 @@ public sealed class WebhookService
         delivery.NextAttemptAtUtc = now.AddSeconds(backoffSeconds);
     }
 
-    private static async Task<bool> IsDisallowedTargetAsync(Uri uri, CancellationToken ct)
+    public static bool IsDisallowedIp(IPAddress ip)
     {
-        if (uri.IsLoopback) return true;
-        var addrs = await Dns.GetHostAddressesAsync(uri.Host, ct);
-        foreach (var ip in addrs)
+        if (ip.IsIPv4MappedToIPv6)
         {
-            if (IPAddress.IsLoopback(ip)) return true;
-            if (ip.AddressFamily == AddressFamily.InterNetwork)
+            ip = ip.MapToIPv4();
+        }
+
+        if (IPAddress.IsLoopback(ip) || IPAddress.Any.Equals(ip) || IPAddress.IPv6Any.Equals(ip))
+        {
+            return true;
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return b[0] == 0
+                || b[0] == 10
+                || (b[0] == 100 && b[1] is >= 64 and <= 127)
+                || b[0] == 127
+                || (b[0] == 169 && b[1] == 254)
+                || (b[0] == 172 && b[1] is >= 16 and <= 31)
+                || (b[0] == 192 && b[1] == 168)
+                || b[0] >= 224;
+        }
+
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+        {
+            if (ip.IsIPv6LinkLocal || ip.IsIPv6Multicast || ip.IsIPv6SiteLocal)
             {
-                var b = ip.GetAddressBytes();
-                if (b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254))
-                {
-                    return true;
-                }
+                return true;
+            }
+
+            var b = ip.GetAddressBytes();
+            // fc00::/7 Unique Local Addresses
+            if ((b[0] & 0xfe) == 0xfc)
+            {
+                return true;
             }
         }
 
         return false;
+    }
+
+    public static SocketsHttpHandler CreateSafeSocketsHttpHandler(
+        bool allowLocalhost = false,
+        Func<string, CancellationToken, Task<IPAddress[]>>? dnsResolver = null)
+    {
+        dnsResolver ??= static (host, ct) => Dns.GetHostAddressesAsync(host, ct);
+        return new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            ConnectCallback = async (context, ct) =>
+            {
+                var host = context.DnsEndPoint.Host;
+                IPAddress[] addrs = IPAddress.TryParse(host, out var literalIp)
+                    ? [literalIp]
+                    : await dnsResolver(host, ct);
+
+                IPAddress? vetted = null;
+                foreach (var ip in addrs)
+                {
+                    if (allowLocalhost && IPAddress.IsLoopback(ip))
+                    {
+                        vetted ??= ip;
+                        continue;
+                    }
+
+                    if (IsDisallowedIp(ip))
+                    {
+                        throw new HttpRequestException($"Webhook target '{host}' resolved to disallowed IP '{ip}'.");
+                    }
+
+                    vetted ??= ip;
+                }
+
+                if (vetted is null)
+                {
+                    throw new HttpRequestException($"Webhook target '{host}' resolved to no addresses.");
+                }
+
+                var socket = new Socket(vetted.AddressFamily, SocketType.Stream, ProtocolType.Tcp)
+                {
+                    NoDelay = true,
+                };
+                try
+                {
+                    await socket.ConnectAsync(new IPEndPoint(vetted, context.DnsEndPoint.Port), ct);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch
+                {
+                    socket.Dispose();
+                    throw;
+                }
+            },
+        };
+    }
+
+    private static async Task<bool> IsDisallowedTargetAsync(Uri uri, CancellationToken ct)
+    {
+        if (uri.IsLoopback) return true;
+        var addrs = IPAddress.TryParse(uri.Host, out var literalIp)
+            ? [literalIp]
+            : await Dns.GetHostAddressesAsync(uri.Host, ct);
+        return addrs.Length == 0 || addrs.Any(IsDisallowedIp);
     }
 }

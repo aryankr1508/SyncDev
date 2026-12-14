@@ -187,4 +187,27 @@ public sealed class Phase8McpAndIntegrationsTests
         var cmdJson = JsonSerializer.SerializeToElement(slack.HandleSlashCommand("status", "aryan"));
         Assert.Contains("online", cmdJson.GetProperty("text").GetString(), StringComparison.OrdinalIgnoreCase);
     }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("169.254.169.254")]
+    [InlineData("10.0.0.1")]
+    [InlineData("::1")]
+    public void WebhookIsDisallowedIpBlocksPrivateAndMetadataRanges(string ipText)
+    {
+        Assert.True(WebhookService.IsDisallowedIp(IPAddress.Parse(ipText)));
+    }
+
+    [Fact]
+    public async Task WebhookConnectCallbackRejectsDnsRebindingToPrivateIp()
+    {
+        using var handler = WebhookService.CreateSafeSocketsHttpHandler(
+            allowLocalhost: false,
+            dnsResolver: (_, _) => Task.FromResult(new[] { IPAddress.Parse("10.12.0.5") }));
+        using var client = new HttpClient(handler);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.PostAsync("https://rebind.example.com/hook", new StringContent("{}")));
+        Assert.Contains("disallowed IP", ex.Message, StringComparison.OrdinalIgnoreCase);
+    }
 }
