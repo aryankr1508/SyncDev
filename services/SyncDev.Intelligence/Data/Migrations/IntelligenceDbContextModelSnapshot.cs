@@ -471,6 +471,51 @@ namespace SyncDev.Intelligence.Data.Migrations
                     b.ToTable("inbox_messages", "ai");
                 });
 
+            modelBuilder.Entity("SyncDev.Intelligence.Data.Entities.McpServerAllowlistEntity", b =>
+                {
+                    b.Property<Guid>("McpServerId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("mcp_server_id");
+
+                    b.Property<string>("ApprovedBy")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("approved_by");
+
+                    b.Property<string>("BaseUrl")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("base_url");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("WorkspaceId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("McpServerId")
+                        .HasName("pk_mcp_servers");
+
+                    b.HasIndex("WorkspaceId", "Name")
+                        .IsUnique()
+                        .HasDatabaseName("ai_mcp_workspace_name_uidx");
+
+                    b.ToTable("mcp_servers", "ai");
+                });
+
             modelBuilder.Entity("SyncDev.Intelligence.Data.Entities.ModelRouteEntity", b =>
                 {
                     b.Property<Guid>("ModelRouteId")
@@ -518,6 +563,77 @@ namespace SyncDev.Intelligence.Data.Migrations
                         .HasDatabaseName("ai_model_routes_lookup_idx");
 
                     b.ToTable("model_routes", "ai");
+                });
+
+            modelBuilder.Entity("SyncDev.Intelligence.Data.Entities.PatTokenEntity", b =>
+                {
+                    b.Property<Guid>("PatId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("pat_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<DateTimeOffset?>("LastUsedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_used_at");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("OwnerUserId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("owner_user_id");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<string>("ScopesJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("scopes_json");
+
+                    b.Property<string>("TokenPrefix")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("token_prefix");
+
+                    b.Property<string>("TokenSha256")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("token_sha256");
+
+                    b.Property<string>("WorkspaceId")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("workspace_id");
+
+                    b.HasKey("PatId")
+                        .HasName("pk_pat_tokens");
+
+                    b.HasIndex("TokenSha256")
+                        .IsUnique()
+                        .HasDatabaseName("ai_pat_hash_uidx");
+
+                    b.HasIndex("WorkspaceId", "OwnerUserId")
+                        .HasDatabaseName("ai_pat_workspace_owner_idx");
+
+                    b.ToTable("pat_tokens", "ai");
                 });
 
             modelBuilder.Entity("SyncDev.Intelligence.Data.Entities.ProviderConnectionEntity", b =>

@@ -18,6 +18,8 @@ public sealed class IntelligenceDbContext : DbContext, IDataProtectionKeyContext
     public DbSet<ModelRouteEntity> ModelRoutes => Set<ModelRouteEntity>();
     public DbSet<AiBudgetEntity> Budgets => Set<AiBudgetEntity>();
     public DbSet<UsageLedgerEntity> UsageLedger => Set<UsageLedgerEntity>();
+    public DbSet<PatTokenEntity> PatTokens => Set<PatTokenEntity>();
+    public DbSet<McpServerAllowlistEntity> McpServers => Set<McpServerAllowlistEntity>();
     public DbSet<CopilotThreadEntity> CopilotThreads => Set<CopilotThreadEntity>();
     public DbSet<CopilotMessageEntity> CopilotMessages => Set<CopilotMessageEntity>();
     public DbSet<AiProposalEntity> AiProposals => Set<AiProposalEntity>();
@@ -81,6 +83,30 @@ public sealed class IntelligenceDbContext : DbContext, IDataProtectionKeyContext
             entity.Property(x => x.EstimatedUsd).HasPrecision(18, 6);
             entity.HasIndex(x => new { x.WorkspaceId, x.CreatedAt }).HasDatabaseName("ai_usage_workspace_idx");
             entity.HasIndex(x => x.RoomId).HasDatabaseName("ai_usage_room_idx");
+        });
+
+        modelBuilder.Entity<PatTokenEntity>(entity =>
+        {
+            entity.ToTable("pat_tokens");
+            entity.HasKey(x => x.PatId);
+            entity.Property(x => x.WorkspaceId).HasMaxLength(128);
+            entity.Property(x => x.OwnerUserId).HasMaxLength(128);
+            entity.Property(x => x.Name).HasMaxLength(80);
+            entity.Property(x => x.TokenSha256).HasMaxLength(64);
+            entity.Property(x => x.TokenPrefix).HasMaxLength(16);
+            entity.HasIndex(x => x.TokenSha256).IsUnique().HasDatabaseName("ai_pat_hash_uidx");
+            entity.HasIndex(x => new { x.WorkspaceId, x.OwnerUserId }).HasDatabaseName("ai_pat_workspace_owner_idx");
+        });
+
+        modelBuilder.Entity<McpServerAllowlistEntity>(entity =>
+        {
+            entity.ToTable("mcp_servers");
+            entity.HasKey(x => x.McpServerId);
+            entity.Property(x => x.WorkspaceId).HasMaxLength(128);
+            entity.Property(x => x.Name).HasMaxLength(80);
+            entity.Property(x => x.BaseUrl).HasMaxLength(500);
+            entity.Property(x => x.ApprovedBy).HasMaxLength(128);
+            entity.HasIndex(x => new { x.WorkspaceId, x.Name }).IsUnique().HasDatabaseName("ai_mcp_workspace_name_uidx");
         });
 
         modelBuilder.Entity<CopilotThreadEntity>(entity =>
