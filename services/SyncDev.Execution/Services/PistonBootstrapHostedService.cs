@@ -53,9 +53,26 @@ public sealed partial class PistonBootstrapHostedService : BackgroundService
         try
         {
             var client = _httpClientFactory.CreateClient("piston-bootstrap");
-            client.Timeout = TimeSpan.FromSeconds(15);
 
-            var installedJson = await client.GetStringAsync(new Uri($"{baseUrl}/api/v2/packages"), stoppingToken);
+            string? installedJson = null;
+            for (var attempt = 1; attempt <= 3; attempt++)
+            {
+                try
+                {
+                    installedJson = await client.GetStringAsync(new Uri($"{baseUrl}/api/v2/packages"), stoppingToken);
+                    break;
+                }
+                catch (Exception) when (attempt < 3 && !stoppingToken.IsCancellationRequested)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(3 * attempt), stoppingToken);
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(installedJson))
+            {
+                return;
+            }
+
             using var doc = JsonDocument.Parse(installedJson);
             var installed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
@@ -83,11 +100,18 @@ public sealed partial class PistonBootstrapHostedService : BackgroundService
                     continue;
                 }
 
-                using var resp = await client.PostAsJsonAsync(
-                    $"{baseUrl}/api/v2/packages",
-                    new { language, version },
-                    stoppingToken);
-                LogPackageInstallAttempt(_logger, language, version, (int)resp.StatusCode);
+                try
+                {
+                    using var resp = await client.PostAsJsonAsync(
+                        $"{baseUrl}/api/v2/packages",
+                        new { language, version },
+                        stoppingToken);
+                    LogPackageInstallAttempt(_logger, language, version, (int)resp.StatusCode);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    LogBootstrapSkipped(_logger, ex);
+                }
             }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

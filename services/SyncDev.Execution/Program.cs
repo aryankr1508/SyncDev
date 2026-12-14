@@ -33,7 +33,15 @@ if (!string.IsNullOrWhiteSpace(builder.Configuration.GetConnectionString("syncde
 }
 
 builder.Services.AddScoped<IInboxStore, ExecutionPostgresInboxStore>();
-builder.Services.AddHttpClient("piston-bootstrap");
+builder.Services.AddHttpClient("piston-bootstrap", client =>
+{
+    client.Timeout = TimeSpan.FromMinutes(3);
+}).AddStandardResilienceHandler(options =>
+{
+    options.AttemptTimeout.Timeout = TimeSpan.FromMinutes(2);
+    options.TotalRequestTimeout.Timeout = TimeSpan.FromMinutes(5);
+    options.CircuitBreaker.SamplingDuration = TimeSpan.FromMinutes(5);
+});
 builder.Services.AddHttpClient<IExecutionRunner, PistonExecutionRunner>();
 builder.Services.AddHostedService<ExecutionOutboxRelayHostedService>();
 builder.Services.AddHostedService<PistonBootstrapHostedService>();
