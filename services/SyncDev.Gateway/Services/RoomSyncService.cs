@@ -219,6 +219,10 @@ public sealed class RoomSyncService
             "heartbeat" => await HeartbeatAsync(authenticatedClient, cancellationToken),
             "code" => await UpdateCodeAsync(roomId, authenticatedClient, request, correlationId, cancellationToken),
             "checkpoint" => await CreateCheckpointAsync(roomId, authenticatedClient, request, correlationId, cancellationToken),
+            "save-file" => await SaveFileAsync(roomId, authenticatedClient, request, correlationId, cancellationToken),
+            "delete-file" => await DeleteFileAsync(roomId, authenticatedClient, request, correlationId, cancellationToken),
+            "list-files" => await ListFilesAsync(roomId, cancellationToken),
+            "get-file" => await GetFileAsync(roomId, request, cancellationToken),
             "restore" => await RestoreSnapshotAsync(roomId, authenticatedClient, request, correlationId, cancellationToken),
             "settings" => await UpdateSettingsAsync(roomId, authenticatedClient, request, correlationId, cancellationToken),
             "role" => await UpdateRoleAsync(roomId, authenticatedClient, request, correlationId, cancellationToken),
@@ -495,6 +499,172 @@ public sealed class RoomSyncService
 
         await _db.SaveChangesAsync(cancellationToken);
         return new { ok = true, revision };
+    }
+
+    public const int MaxFilesPerRoom = 20;
+    public const int MaxFileContentLength = 100_000;
+    public const int MaxFilePathLength = 260;
+
+    private static readonly System.Text.RegularExpressions.Regex SafeFilePath = new(
+        @"^[A-Za-z0-9_][A-Za-z0-9_.\-]*(/[A-Za-z0-9_][A-Za-z0-9_.\-]*)*$",
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
+
+    public static bool IsSafeFilePath(string? path) =>
+        !string.IsNullOrEmpty(path)
+        && path.Length <= MaxFilePathLength
+        && !path.Contains("..", StringComparison.Ordinal)
+        && SafeFilePath.IsMatch(path);
+
+    private async Task<object> SaveFileAsync(
+        string roomId,
+        RoomClientEntity client,
+        RoomSyncPostRequest request,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        var room = await GetActiveRoomAsync(roomId, cancellationToken)
+            ?? throw new RoomSyncException(StatusCodes.Status404NotFound, "This room does not exist or has expired.");
+
+        if (!CanClientEdit(client.Role, room.EditPolicy))
+        {
+            throw new RoomSyncException(StatusCodes.Status403Forbidden, "The host has made this room read-only for you.");
+        }
+
+        var path = request.Path?.Trim();
+        if (!IsSafeFilePath(path))
+        {
+            throw new RoomSyncException(StatusCodes.Status400BadRequest, "File path is invalid.");
+        }
+
+        if (request.FileContent is null || request.FileContent.Length > MaxFileContentLength)
+        {
+            throw new RoomSyncException(StatusCodes.Status400BadRequest, "File content is invalid or too large.");
+        }
+
+        var now = _timeProvider.GetUtcNow();
+        var language = RoomPolicies.Normalize(request.Language, 40);
+        if (string.IsNullOrEmpty(language))
+        {
+            language = "plaintext";
+        }
+
+        var file = await _db.RoomFiles.FirstOrDefaultAsync(f => f.RoomId == roomId && f.Path == path, cancellationToken);
+        if (file is null)
+        {
+            var count = await _db.RoomFiles.CountAsync(f => f.RoomId == roomId, cancellationToken);
+            if (count >= MaxFilesPerRoom)
+            {
+                throw new RoomSyncException(StatusCodes.Status400BadRequest, "This room has reached the maximum number of files.");
+            }
+
+            file = new RoomFileEntity
+            {
+                RoomFileId = Guid.NewGuid(),
+                RoomId = roomId,
+                Path = path!,
+                Content = request.FileContent,
+                Language = language,
+                UpdatedAt = now,
+            };
+            _db.RoomFiles.Add(file);
+        }
+        else
+        {
+            file.Content = request.FileContent;
+            file.Language = language;
+            file.UpdatedAt = now;
+        }
+
+        room.ExpiresAt = RoomPolicies.CreateExpiry(now);
+        room.UpdatedAt = now;
+
+        var revision = Guid.NewGuid().ToString();
+        await AppendEventWithOutboxAsync(
+            room,
+            eventType: "file-save",
+            revision: revision,
+            actor: client,
+            codeSnapshot: RoomPolicies.SnapshotCode(room.Code),
+            metadata: new { path },
+            explicitEventId: revision,
+            correlationId: correlationId,
+            cancellationToken: cancellationToken);
+
+        await _db.SaveChangesAsync(cancellationToken);
+        return new { ok = true, path, updatedAt = now };
+    }
+
+    private async Task<object> DeleteFileAsync(
+        string roomId,
+        RoomClientEntity client,
+        RoomSyncPostRequest request,
+        string correlationId,
+        CancellationToken cancellationToken)
+    {
+        var room = await GetActiveRoomAsync(roomId, cancellationToken)
+            ?? throw new RoomSyncException(StatusCodes.Status404NotFound, "This room does not exist or has expired.");
+
+        if (!CanClientEdit(client.Role, room.EditPolicy))
+        {
+            throw new RoomSyncException(StatusCodes.Status403Forbidden, "The host has made this room read-only for you.");
+        }
+
+        var path = request.Path?.Trim();
+        if (!IsSafeFilePath(path))
+        {
+            throw new RoomSyncException(StatusCodes.Status400BadRequest, "File path is invalid.");
+        }
+
+        var file = await _db.RoomFiles.FirstOrDefaultAsync(f => f.RoomId == roomId && f.Path == path, cancellationToken)
+            ?? throw new RoomSyncException(StatusCodes.Status404NotFound, "File was not found.");
+
+        _db.RoomFiles.Remove(file);
+        var now = _timeProvider.GetUtcNow();
+        room.ExpiresAt = RoomPolicies.CreateExpiry(now);
+        room.UpdatedAt = now;
+
+        var revision = Guid.NewGuid().ToString();
+        await AppendEventWithOutboxAsync(
+            room,
+            eventType: "file-delete",
+            revision: revision,
+            actor: client,
+            codeSnapshot: RoomPolicies.SnapshotCode(room.Code),
+            metadata: new { path },
+            explicitEventId: revision,
+            correlationId: correlationId,
+            cancellationToken: cancellationToken);
+
+        await _db.SaveChangesAsync(cancellationToken);
+        return new { ok = true, path };
+    }
+
+    private async Task<object> ListFilesAsync(string roomId, CancellationToken cancellationToken)
+    {
+        _ = await GetActiveRoomAsync(roomId, cancellationToken)
+            ?? throw new RoomSyncException(StatusCodes.Status404NotFound, "This room does not exist or has expired.");
+
+        var files = await _db.RoomFiles
+            .AsNoTracking()
+            .Where(f => f.RoomId == roomId)
+            .OrderBy(f => f.Path)
+            .Select(f => new { path = f.Path, language = f.Language, updatedAt = f.UpdatedAt })
+            .ToListAsync(cancellationToken);
+        return new { ok = true, files };
+    }
+
+    private async Task<object> GetFileAsync(string roomId, RoomSyncPostRequest request, CancellationToken cancellationToken)
+    {
+        var path = request.Path?.Trim();
+        if (!IsSafeFilePath(path))
+        {
+            throw new RoomSyncException(StatusCodes.Status400BadRequest, "File path is invalid.");
+        }
+
+        var file = await _db.RoomFiles.AsNoTracking()
+            .FirstOrDefaultAsync(f => f.RoomId == roomId && f.Path == path, cancellationToken)
+            ?? throw new RoomSyncException(StatusCodes.Status404NotFound, "File was not found.");
+        return new { ok = true, path = file.Path, language = file.Language, content = file.Content, updatedAt = file.UpdatedAt };
     }
 
     private async Task<RoomStateDto> CreateCheckpointAsync(

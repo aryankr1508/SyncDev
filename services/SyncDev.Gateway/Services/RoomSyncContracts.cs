@@ -66,6 +66,8 @@ public sealed class RoomSyncPostRequest
     public string? AiPolicy { get; set; }
     public string? Language { get; set; }
     public string? Code { get; set; }
+    public string? Path { get; set; }
+    public string? FileContent { get; set; }
     public string? Revision { get; set; }
     public string? EventId { get; set; }
     public string? Title { get; set; }

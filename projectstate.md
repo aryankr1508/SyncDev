@@ -109,3 +109,4 @@ Begin **Phase 8 — MCP + Integrations Service**:
 
 Begin **Phase 7 — Agent Orchestration & Workflows** (`Microsoft.Agents.AI` / `ai_runs` + `ai_run_steps` durable workflow engine):
 - Implement interviewer copilot, evidence panel fan-out + rubric scorecard drafter, debugging fix-and-verify loop, training tutor handoff, and session-close replay chapters/incident writer.
+- 2026-12-14: Multi-file rooms backend: room-sync actions save-file/delete-file/list-files/get-file (edit permission, safe-path regex, 100k chars, max 20 files in service code; the Postgres CHECK-with-subquery was invalid and removed). Verified: 103 unit + 4 evals + 10 integration tests passed.
