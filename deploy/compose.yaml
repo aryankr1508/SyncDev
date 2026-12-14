@@ -177,6 +177,10 @@ services:
       Sandbox__PistonUrl: http://piston:2000
       Sandbox__AutoInstallRuntimes: "true"
       Services__InternalAuthKey: ${SERVICES_INTERNAL_AUTH_KEY:?SERVICES_INTERNAL_AUTH_KEY must be set in deploy/.env}
+      Kestrel__Endpoints__Http__Url: http://+:8080
+      Kestrel__Endpoints__Http__Protocols: Http1
+      Kestrel__Endpoints__Grpc__Url: http://+:8081
+      Kestrel__Endpoints__Grpc__Protocols: Http2
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       migrate-execution:
@@ -203,6 +207,10 @@ services:
       AI__OllamaUrl: http://ollama:11434
       AI__AllowlistedLocalHosts__0: ollama
       Services__InternalAuthKey: ${SERVICES_INTERNAL_AUTH_KEY:?SERVICES_INTERNAL_AUTH_KEY must be set in deploy/.env}
+      Kestrel__Endpoints__Http__Url: http://+:8080
+      Kestrel__Endpoints__Http__Protocols: Http1
+      Kestrel__Endpoints__Grpc__Url: http://+:8081
+      Kestrel__Endpoints__Grpc__Protocols: Http2
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       migrate-intelligence:
@@ -228,6 +236,10 @@ services:
       AI__OllamaUrl: http://ollama:11434
       AI__AllowlistedLocalHosts__0: ollama
       Services__InternalAuthKey: ${SERVICES_INTERNAL_AUTH_KEY:?SERVICES_INTERNAL_AUTH_KEY must be set in deploy/.env}
+      Kestrel__Endpoints__Http__Url: http://+:8080
+      Kestrel__Endpoints__Http__Protocols: Http1
+      Kestrel__Endpoints__Grpc__Url: http://+:8081
+      Kestrel__Endpoints__Grpc__Protocols: Http2
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       migrate-knowledge:
@@ -270,9 +282,9 @@ services:
       ConnectionStrings__syncdev: Host=postgres;Port=5432;Database=${POSTGRES_DB:-syncdev};Username=${POSTGRES_USER:-syncdev};Password=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
       Messaging__Transport: Kafka
       Messaging__BootstrapServers: redpanda:9092
-      Services__ExecutionUrl: http://syncdev-execution:8080
-      Services__IntelligenceUrl: http://syncdev-intelligence:8080
-      Services__KnowledgeUrl: http://syncdev-knowledge:8080
+      Services__ExecutionUrl: http://syncdev-execution:8081
+      Services__IntelligenceUrl: http://syncdev-intelligence:8081
+      Services__KnowledgeUrl: http://syncdev-knowledge:8081
       Services__InternalAuthKey: ${SERVICES_INTERNAL_AUTH_KEY:?SERVICES_INTERNAL_AUTH_KEY must be set in deploy/.env}
       ReverseProxy__KnownNetworks__0: 172.16.0.0/12
       ReverseProxy__KnownNetworks__1: 10.0.0.0/8
