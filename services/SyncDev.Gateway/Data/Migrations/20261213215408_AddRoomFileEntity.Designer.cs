@@ -694,7 +694,6 @@ namespace SyncDev.Gateway.Data.Migrations
                         {
                             t.HasCheckConstraint("ck_room_files_content_max", "char_length(content) <= 100000");
 
-                            t.HasCheckConstraint("ck_room_files_max_files_per_room", "(select count(*) from core.room_files rmf2 where rmf2.room_id = rmf.room_id) <= 20");
 
                             t.HasCheckConstraint("ck_room_files_path_safe", "path !~ '^/' AND path !~ '\\.\\.'");
                         });

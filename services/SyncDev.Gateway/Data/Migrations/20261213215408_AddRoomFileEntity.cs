@@ -27,7 +27,6 @@ namespace SyncDev.Gateway.Data.Migrations
                 {
                     table.PrimaryKey("pk_room_files", x => x.room_file_id);
                     table.CheckConstraint("ck_room_files_content_max", "char_length(content) <= 100000");
-                    table.CheckConstraint("ck_room_files_max_files_per_room", "(select count(*) from core.room_files rmf2 where rmf2.room_id = rmf.room_id) <= 20");
                     table.CheckConstraint("ck_room_files_path_safe", "path !~ '^/' AND path !~ '\\.\\.'");
                     table.ForeignKey(
                         name: "fk_room_files_syncdev_rooms_room_id",
