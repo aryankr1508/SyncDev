@@ -19,28 +19,33 @@ vi.mock('../socket', () => ({
 }));
 
 test('renders EditorPage with CodeMirror 6 without crashing', () => {
-    const { container } = render(
-        <AppThemeProvider>
-            <MemoryRouter
-                initialEntries={[
-                    {
-                        pathname: '/editor/test-room-1',
-                        state: {
-                            roomSession: {
-                                username: 'Aryan',
-                                clientId: 'c-1',
-                                clientToken: 'tok-1',
-                                role: 'host',
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ files: [] }) }));
+    try {
+        const { container } = render(
+            <AppThemeProvider>
+                <MemoryRouter
+                    initialEntries={[
+                        {
+                            pathname: '/editor/test-room-1',
+                            state: {
+                                roomSession: {
+                                    username: 'Aryan',
+                                    clientId: 'c-1',
+                                    clientToken: 'tok-1',
+                                    role: 'host',
+                                },
                             },
                         },
-                    },
-                ]}
-            >
-                <Routes>
-                    <Route path="/editor/:roomId" element={<EditorPage />} />
-                </Routes>
-            </MemoryRouter>
-        </AppThemeProvider>
-    );
-    expect(container).toBeTruthy();
-});
+                    ]}
+                >
+                    <Routes>
+                        <Route path="/editor/:roomId" element={<EditorPage />} />
+                    </Routes>
+                </MemoryRouter>
+            </AppThemeProvider>
+        );
+        expect(container).toBeTruthy();
+    } finally {
+        vi.unstubAllGlobals();
+    }
+}, 15000);

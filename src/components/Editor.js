@@ -3,65 +3,52 @@ import { Compartment, EditorState } from '@codemirror/state';
 import { EditorView, keymap, placeholder as cmPlaceholder } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { indentWithTab } from '@codemirror/commands';
-import { javascript } from '@codemirror/lang-javascript';
-import { python } from '@codemirror/lang-python';
-import { java } from '@codemirror/lang-java';
-import { cpp } from '@codemirror/lang-cpp';
-import { go } from '@codemirror/lang-go';
-import { rust } from '@codemirror/lang-rust';
-import { php } from '@codemirror/lang-php';
-import { sql } from '@codemirror/lang-sql';
-import { html } from '@codemirror/lang-html';
-import { css } from '@codemirror/lang-css';
-import { markdown } from '@codemirror/lang-markdown';
-import { yaml } from '@codemirror/lang-yaml';
-import { xml } from '@codemirror/lang-xml';
 import { oneDark } from '@codemirror/theme-one-dark';
 
 import ACTIONS from '../Actions';
 import { detectLanguage } from '../editor/languages';
 import { EDITOR_THEME_MAP } from '../editor/themes';
 
-const getLanguageExtension = (languageId) => {
+const loadLanguageExtension = async (languageId) => {
     switch (languageId) {
         case 'javascript':
-            return javascript();
+            return (await import('@codemirror/lang-javascript')).javascript();
         case 'typescript':
-            return javascript({ typescript: true });
+            return (await import('@codemirror/lang-javascript')).javascript({ typescript: true });
         case 'jsx':
-            return javascript({ jsx: true });
+            return (await import('@codemirror/lang-javascript')).javascript({ jsx: true });
         case 'tsx':
-            return javascript({ jsx: true, typescript: true });
+            return (await import('@codemirror/lang-javascript')).javascript({ jsx: true, typescript: true });
         case 'json':
-            return javascript({ typescript: false });
+            return (await import('@codemirror/lang-javascript')).javascript({ typescript: false });
         case 'python':
-            return python();
+            return (await import('@codemirror/lang-python')).python();
         case 'java':
         case 'csharp':
         case 'kotlin':
-            return java();
+            return (await import('@codemirror/lang-java')).java();
         case 'c':
         case 'cpp':
-            return cpp();
+            return (await import('@codemirror/lang-cpp')).cpp();
         case 'go':
-            return go();
+            return (await import('@codemirror/lang-go')).go();
         case 'rust':
-            return rust();
+            return (await import('@codemirror/lang-rust')).rust();
         case 'php':
-            return php();
+            return (await import('@codemirror/lang-php')).php();
         case 'sql':
-            return sql();
+            return (await import('@codemirror/lang-sql')).sql();
         case 'html':
-            return html();
+            return (await import('@codemirror/lang-html')).html();
         case 'css':
         case 'scss':
-            return css();
+            return (await import('@codemirror/lang-css')).css();
         case 'markdown':
-            return markdown();
+            return (await import('@codemirror/lang-markdown')).markdown();
         case 'yaml':
-            return yaml();
+            return (await import('@codemirror/lang-yaml')).yaml();
         case 'xml':
-            return xml();
+            return (await import('@codemirror/lang-xml')).xml();
         default:
             return [];
     }
@@ -203,7 +190,7 @@ const Editor = ({
                 EditorView.contentAttributes.of({
                     'aria-label': 'Collaborative code editor',
                 }),
-                c.language.of(getLanguageExtension(initial.language)),
+                c.language.of([]),
                 c.theme.of(buildSurfaceTheme(initial.theme, initial.fontSize)),
                 c.wrap.of(initial.wordWrap ? EditorView.lineWrapping : []),
                 c.readOnly.of(EditorState.readOnly.of(Boolean(initial.readOnly))),
@@ -258,11 +245,11 @@ const Editor = ({
 
     useEffect(() => {
         const view = viewRef.current;
-        if (!view) return;
+        if (!view) return undefined;
+        let cancelled = false;
         const c = compartmentsRef.current;
         view.dispatch({
             effects: [
-                c.language.reconfigure(getLanguageExtension(language)),
                 c.theme.reconfigure(buildSurfaceTheme(theme, fontSize)),
                 c.wrap.reconfigure(wordWrap ? EditorView.lineWrapping : []),
                 c.readOnly.reconfigure(EditorState.readOnly.of(Boolean(readOnly))),
@@ -270,11 +257,23 @@ const Editor = ({
             ],
         });
 
+        loadLanguageExtension(language).then((ext) => {
+            if (!cancelled && viewRef.current) {
+                viewRef.current.dispatch({
+                    effects: c.language.reconfigure(ext),
+                });
+            }
+        });
+
         if (autoDetect) {
             callbacksRef.current.onLanguageDetected?.(
                 detectLanguage(view.state.doc.toString())
             );
         }
+
+        return () => {
+            cancelled = true;
+        };
     }, [autoDetect, fontSize, language, placeholder, readOnly, theme, wordWrap]);
 
     useEffect(() => {
