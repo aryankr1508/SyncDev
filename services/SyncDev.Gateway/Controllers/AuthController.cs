@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SyncDev.Domain.Primitives;
@@ -18,17 +19,23 @@ public sealed class AuthController : ControllerBase
     private readonly WorkspaceContextService _workspaceContext;
     private readonly IHostEnvironment _environment;
     private readonly IConfiguration _configuration;
+    private readonly IDataProtectionProvider _dataProtection;
+    private readonly TimeProvider _timeProvider;
 
     public AuthController(
         CoreDbContext db,
         WorkspaceContextService workspaceContext,
         IHostEnvironment environment,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        IDataProtectionProvider dataProtection,
+        TimeProvider timeProvider)
     {
         _db = db;
         _workspaceContext = workspaceContext;
         _environment = environment;
         _configuration = configuration;
+        _dataProtection = dataProtection;
+        _timeProvider = timeProvider;
     }
 
     public sealed record DevLoginRequest(string Email, string? DisplayName);
@@ -46,16 +53,18 @@ public sealed class AuthController : ControllerBase
         var userId = WorkspaceContextService.TryGetUserId(User);
         if (User.Identity?.IsAuthenticated != true || userId is null)
         {
-            return Ok(UnauthenticatedPayload());
+            var mfaRequired = TotpService.TryReadPendingMfaUserId(Request, _dataProtection, _timeProvider, out _);
+            return Ok(UnauthenticatedPayload(mfaRequired));
         }
 
         var payload = await BuildAuthenticatedPayloadAsync(userId.Value, cancellationToken);
         return Ok(payload ?? UnauthenticatedPayload());
     }
 
-    private object UnauthenticatedPayload() => new
+    private object UnauthenticatedPayload(bool mfaRequired = false) => new
     {
         authenticated = false,
+        mfaRequired,
         oidcConfigured = IsOidcConfigured,
         devAuthEnabled = IsDevAuthAllowed,
         user = (object?)null,
@@ -145,6 +154,21 @@ public sealed class AuthController : ControllerBase
             normalizedEmail,
             cancellationToken);
 
+        if (user.TotpEnabled)
+        {
+            await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            TotpService.IssuePendingMfaCookie(Response, _dataProtection, _timeProvider, user.UserId, Request.IsHttps);
+            await _workspaceContext.RecordAuditAsync(
+                "auth.mfa_required",
+                user.UserId.ToString(),
+                roomId: null,
+                workspaceId: null,
+                HttpContext.TraceIdentifier,
+                "TOTP challenge required for dev-login",
+                cancellationToken);
+            return Ok(UnauthenticatedPayload(mfaRequired: true));
+        }
+
         await _workspaceContext.RecordAuditAsync(
             "auth.dev_login",
             user.UserId.ToString(),
@@ -174,7 +198,8 @@ public sealed class AuthController : ControllerBase
     [HttpPost("logout")]
     public async Task<IActionResult> Logout()
     {
+        TotpService.ClearPendingMfaCookie(Response);
         await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        return Ok(new { authenticated = false });
+        return Ok(new { authenticated = false, mfaRequired = false });
     }
 }

@@ -24,6 +24,16 @@ export const devSignIn = async ({ email, displayName }) =>
         })
     );
 
+export const verifyTotpChallenge = async (code) =>
+    parseJson(
+        await fetch('/api/auth/totp/challenge', {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ code }),
+        })
+    );
+
 export const signOut = async () =>
     parseJson(
         await fetch('/api/auth/logout', {

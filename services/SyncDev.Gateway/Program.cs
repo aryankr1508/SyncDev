@@ -257,6 +257,24 @@ if (!string.IsNullOrWhiteSpace(oidcAuthority) && !string.IsNullOrWhiteSpace(oidc
                     "oidc",
                     subject,
                     ctx.HttpContext.RequestAborted);
+                if (user.TotpEnabled)
+                {
+                    var dp = ctx.HttpContext.RequestServices.GetRequiredService<IDataProtectionProvider>();
+                    var tp = ctx.HttpContext.RequestServices.GetRequiredService<TimeProvider>();
+                    TotpService.IssuePendingMfaCookie(ctx.Response, dp, tp, user.UserId, ctx.Request.IsHttps);
+                    await svc.RecordAuditAsync(
+                        "auth.mfa_required",
+                        user.UserId.ToString(),
+                        roomId: null,
+                        workspaceId: null,
+                        ctx.HttpContext.TraceIdentifier,
+                        "TOTP challenge required for OIDC login",
+                        ctx.HttpContext.RequestAborted);
+                    ctx.HandleResponse();
+                    ctx.Response.Redirect("/?mfa=1");
+                    return;
+                }
+
                 var identity = (ClaimsIdentity)ctx.Principal!.Identity!;
                 identity.AddClaim(new Claim(WorkspaceContextService.SyncDevUserIdClaim, user.UserId.ToString()));
                 await svc.RecordAuditAsync(

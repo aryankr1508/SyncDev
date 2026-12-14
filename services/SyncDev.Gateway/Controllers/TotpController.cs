@@ -1,3 +1,6 @@
+using System.Security.Claims;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
@@ -17,19 +20,24 @@ public sealed class TotpController : ControllerBase
 
     private readonly CoreDbContext _db;
     private readonly TotpService _totp;
+    private readonly IDataProtectionProvider _dataProtection;
     private readonly IDataProtector _protector;
     private readonly WorkspaceContextService _workspaceContext;
+    private readonly TimeProvider _timeProvider;
 
     public TotpController(
         CoreDbContext db,
         TotpService totp,
         IDataProtectionProvider dataProtection,
-        WorkspaceContextService workspaceContext)
+        WorkspaceContextService workspaceContext,
+        TimeProvider timeProvider)
     {
         _db = db;
         _totp = totp;
+        _dataProtection = dataProtection;
         _protector = dataProtection.CreateProtector(ProtectorPurpose);
         _workspaceContext = workspaceContext;
+        _timeProvider = timeProvider;
     }
 
     public sealed record TotpCodeRequest(string Code);
@@ -137,5 +145,58 @@ public sealed class TotpController : ControllerBase
 
         await _workspaceContext.RecordAuditAsync("auth.totp_disabled", user.UserId.ToString(), null, null, HttpContext.TraceIdentifier, "TOTP disabled", ct);
         return Ok(new { totpEnabled = false });
+    }
+
+    [AllowAnonymous]
+    [HttpPost("challenge")]
+    [EnableRateLimiting(RoomSyncController.ActionRateLimitPolicy)]
+    public async Task<IActionResult> Challenge([FromBody] TotpCodeRequest? request, CancellationToken ct)
+    {
+        if (!TotpService.TryReadPendingMfaUserId(Request, _dataProtection, _timeProvider, out var userId))
+        {
+            return Unauthorized(new { message = "MFA challenge session is missing or expired." });
+        }
+
+        var user = await _db.Users.FirstOrDefaultAsync(u => u.UserId == userId, ct);
+        if (user is null || !user.TotpEnabled || string.IsNullOrWhiteSpace(user.TotpSecretProtected))
+        {
+            return Unauthorized(new { message = "MFA is not active for this account." });
+        }
+
+        var secret = _protector.Unprotect(user.TotpSecretProtected);
+        var validTotp = _totp.VerifyCode(secret, request?.Code);
+        var updatedHashes = string.Empty;
+        var usedRecovery = !validTotp && TotpService.TryConsumeRecoveryCode(user.RecoveryCodesHashJson, request?.Code, out updatedHashes);
+
+        if (!validTotp && !usedRecovery)
+        {
+            await _workspaceContext.RecordAuditAsync("auth.totp_failed", user.UserId.ToString(), null, null, HttpContext.TraceIdentifier, "Invalid TOTP challenge code", ct);
+            return Unauthorized(new { message = "Invalid verification code." });
+        }
+
+        if (usedRecovery)
+        {
+            user.RecoveryCodesHashJson = updatedHashes;
+            await _db.SaveChangesAsync(ct);
+        }
+
+        TotpService.ClearPendingMfaCookie(Response);
+        var claims = new List<Claim>
+        {
+            new(WorkspaceContextService.SyncDevUserIdClaim, user.UserId.ToString()),
+            new(ClaimTypes.NameIdentifier, user.UserId.ToString()),
+            new(ClaimTypes.Email, user.Email),
+            new(ClaimTypes.Name, user.DisplayName),
+            new("amr", "mfa"),
+        };
+
+        var identity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
+        await HttpContext.SignInAsync(
+            CookieAuthenticationDefaults.AuthenticationScheme,
+            new ClaimsPrincipal(identity),
+            new AuthenticationProperties { IsPersistent = true });
+
+        await _workspaceContext.RecordAuditAsync("auth.mfa_passed", user.UserId.ToString(), null, null, HttpContext.TraceIdentifier, "TOTP MFA challenge passed", ct);
+        return Ok(new { authenticated = true, mfaPassed = true, usedRecoveryCode = usedRecovery });
     }
 }

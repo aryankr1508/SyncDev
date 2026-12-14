@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using SyncDev.Domain.Primitives;
 
 namespace SyncDev.Gateway.Services;
@@ -11,6 +12,8 @@ namespace SyncDev.Gateway.Services;
 /// </summary>
 public sealed class TotpService
 {
+    public const string MfaPendingCookieName = "SyncDev.MfaPending";
+    private const string MfaPendingPurpose = "SyncDev.Gateway.MfaPending.v1";
     private const string Base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
     private readonly TimeProvider _time;
 
@@ -18,6 +21,62 @@ public sealed class TotpService
     {
         _time = time;
     }
+
+    public static void IssuePendingMfaCookie(
+        HttpResponse response,
+        IDataProtectionProvider dataProtection,
+        TimeProvider time,
+        Guid userId,
+        bool isHttps)
+    {
+        var protector = dataProtection.CreateProtector(MfaPendingPurpose);
+        var exp = time.GetUtcNow().AddMinutes(5).ToUnixTimeSeconds();
+        var payload = protector.Protect($"{userId:N}|{exp}");
+        response.Cookies.Append(MfaPendingCookieName, payload, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = isHttps,
+            Expires = time.GetUtcNow().AddMinutes(5),
+        });
+    }
+
+    public static bool TryReadPendingMfaUserId(
+        HttpRequest request,
+        IDataProtectionProvider dataProtection,
+        TimeProvider time,
+        out Guid userId)
+    {
+        userId = Guid.Empty;
+        if (!request.Cookies.TryGetValue(MfaPendingCookieName, out var raw) || string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        try
+        {
+            var protector = dataProtection.CreateProtector(MfaPendingPurpose);
+            var text = protector.Unprotect(raw);
+            var parts = text.Split('|');
+            if (parts.Length != 2
+                || !Guid.TryParse(parts[0], out var parsedId)
+                || !long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var exp)
+                || exp <= time.GetUtcNow().ToUnixTimeSeconds())
+            {
+                return false;
+            }
+
+            userId = parsedId;
+            return true;
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            return false;
+        }
+    }
+
+    public static void ClearPendingMfaCookie(HttpResponse response) =>
+        response.Cookies.Delete(MfaPendingCookieName);
 
     public static string GenerateBase32Secret(int bytes = 20) =>
         ToBase32(RandomNumberGenerator.GetBytes(bytes));

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import AdminDashboardPanel from './AdminDashboardPanel';
+import { t } from '../i18n/messages';
 import {
     createProblem,
     deleteKnowledgeDoc,
@@ -14,6 +15,7 @@ import {
     searchKnowledge,
     signOut,
     uploadKnowledgeFile,
+    verifyTotpChallenge,
 } from '../utils/productApi';
 
 const inputClass =
@@ -34,6 +36,7 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
     const [knowledgeSearchQuery, setKnowledgeSearchQuery] = useState('');
     const [knowledgeHits, setKnowledgeHits] = useState([]);
     const [loginDraft, setLoginDraft] = useState({ email: '', displayName: '' });
+    const [mfaCode, setMfaCode] = useState('');
     const [newProblem, setNewProblem] = useState({
         title: '',
         mode: 'interview',
@@ -79,10 +82,31 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
         try {
             const data = await devSignIn(loginDraft);
             setAuth(data);
+            if (data.mfaRequired) {
+                toast(t('auth.mfaTitle'));
+                return;
+            }
             if (data.workspaces?.length) {
                 setSelectedWorkspaceId(data.workspaces[0].workspaceId);
             }
             toast.success(`Signed in as ${data.user.displayName}`);
+        } catch (error) {
+            toast.error(error.message);
+        }
+    };
+
+    const handleTotpChallenge = async (event) => {
+        event.preventDefault();
+        if (!mfaCode.trim()) return;
+        try {
+            await verifyTotpChallenge(mfaCode.trim());
+            const refreshed = await getAuthState();
+            setAuth(refreshed);
+            setMfaCode('');
+            if (refreshed.workspaces?.length) {
+                setSelectedWorkspaceId(refreshed.workspaces[0].workspaceId);
+            }
+            toast.success(t('auth.mfaPassed'));
         } catch (error) {
             toast.error(error.message);
         }
@@ -221,6 +245,28 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                 <section className="mt-2 w-[360px] max-w-[calc(100vw-2rem)] max-h-[80vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-[#29344e] dark:bg-[#0b1024]">
                     {!auth.authenticated ? (
                         <div className="space-y-3">
+                            {auth.mfaRequired ? (
+                                <form onSubmit={handleTotpChallenge} className="space-y-2">
+                                    <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                                        {t('auth.mfaTitle')}
+                                    </p>
+                                    <input
+                                        type="text"
+                                        required
+                                        placeholder={t('auth.mfaPlaceholder')}
+                                        value={mfaCode}
+                                        onChange={(e) => setMfaCode(e.target.value)}
+                                        className={inputClass}
+                                    />
+                                    <button
+                                        type="submit"
+                                        className="w-full rounded-lg bg-sync px-3 py-2 text-xs font-extrabold text-[#062015]"
+                                    >
+                                        {t('auth.mfaSubmit')}
+                                    </button>
+                                </form>
+                            ) : (
+                                <>
                             <div className="flex items-center justify-between">
                                 <h2 className="text-sm font-extrabold text-slate-900 dark:text-white">
                                     Sign in to Workspace
@@ -272,6 +318,8 @@ const WorkspaceHubBar = ({ onLaunchRoom }) => {
                                         Sign in (Local Dev)
                                     </button>
                                 </form>
+                            )}
+                                </>
                             )}
                         </div>
                     ) : (

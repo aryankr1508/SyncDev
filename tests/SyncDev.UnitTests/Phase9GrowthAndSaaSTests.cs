@@ -193,4 +193,60 @@ public sealed class Phase9GrowthAndSaaSTests
         var filter = AzureAiSearchService.BuildODataFilter(new KnowledgeSearchRequest { WorkspaceId = "ws-1", CallerRole = "participant" });
         Assert.Equal("workspace_id eq 'ws-1' and visibility eq 'all'", filter);
     }
+
+    [Fact]
+    public async Task TotpEnabledUserRequiresMfaChallengeAtLoginAndRejectsReplayedRecoveryCode()
+    {
+        await using var factory = new GatewaySmokeEndpointTests.GatewayFactory();
+        using var client = factory.CreateClient(new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions
+        {
+            HandleCookies = true,
+        });
+
+        // 1. First login without TOTP -> full session
+        var firstLogin = await client.PostAsJsonAsync("/api/auth/dev-login", new { email = "mfa@syncdev.local", displayName = "MFA User" });
+        firstLogin.EnsureSuccessStatusCode();
+
+        // 2. Enroll and verify TOTP
+        var enrollResp = await client.PostAsync("/api/auth/totp/enroll", null);
+        enrollResp.EnsureSuccessStatusCode();
+        var enrollJson = await enrollResp.Content.ReadFromJsonAsync<JsonElement>();
+        var secret = enrollJson.GetProperty("secret").GetString()!;
+        var recoveryCode = enrollJson.GetProperty("recoveryCodes")[0].GetString()!;
+        var secretBytes = typeof(TotpService)
+            .GetMethod("FromBase32", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+            .Invoke(null, [secret]) as byte[];
+        var validCode = TotpService.ComputeTotp(secretBytes!, DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30);
+
+        var verifyResp = await client.PostAsJsonAsync("/api/auth/totp/verify", new { code = validCode });
+        verifyResp.EnsureSuccessStatusCode();
+
+        // 3. Logout and login again -> mfaRequired=true and NO authenticated session
+        await client.PostAsync("/api/auth/logout", null);
+        var mfaLogin = await client.PostAsJsonAsync("/api/auth/dev-login", new { email = "mfa@syncdev.local", displayName = "MFA User" });
+        mfaLogin.EnsureSuccessStatusCode();
+        var mfaPayload = await mfaLogin.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(mfaPayload.GetProperty("authenticated").GetBoolean());
+        Assert.True(mfaPayload.GetProperty("mfaRequired").GetBoolean());
+
+        var meBeforeChallenge = await client.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        Assert.False(meBeforeChallenge.GetProperty("authenticated").GetBoolean());
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/users/me/portfolio")).StatusCode);
+
+        // 4. Wrong code rejected
+        var badChallenge = await client.PostAsJsonAsync("/api/auth/totp/challenge", new { code = "000000" });
+        Assert.Equal(HttpStatusCode.Unauthorized, badChallenge.StatusCode);
+
+        // 5. Valid recovery code passes and issues full session
+        var goodChallenge = await client.PostAsJsonAsync("/api/auth/totp/challenge", new { code = recoveryCode });
+        goodChallenge.EnsureSuccessStatusCode();
+        var meAfter = await client.GetFromJsonAsync<JsonElement>("/api/auth/me");
+        Assert.True(meAfter.GetProperty("authenticated").GetBoolean());
+
+        // 6. Replaying same recovery code on a new login is rejected
+        await client.PostAsync("/api/auth/logout", null);
+        await client.PostAsJsonAsync("/api/auth/dev-login", new { email = "mfa@syncdev.local", displayName = "MFA User" });
+        var replay = await client.PostAsJsonAsync("/api/auth/totp/challenge", new { code = recoveryCode });
+        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
+    }
 }

@@ -10,6 +10,10 @@
   "admin.executions": "Sandbox Runs (30d)",
   "admin.estimatedCost": "Estimated Cost (USD)",
   "admin.unavailable": "Admin metrics unavailable for this workspace.",
+  "auth.mfaTitle": "Two-factor verification required",
+  "auth.mfaPlaceholder": "6-digit code or recovery code",
+  "auth.mfaSubmit": "Verify 2FA",
+  "auth.mfaPassed": "Two-factor verification complete",
   "errors.MAINTENANCE_READ_ONLY": "SyncDev is currently in read-only maintenance mode.",
   "errors.RATE_LIMITED": "Too many requests. Please try again in a moment.",
   "errors.UNAUTHORIZED": "Please sign in to continue."
