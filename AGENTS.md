@@ -20,7 +20,7 @@ Only environment variables prefixed with `REACT_APP_` may be exposed to the brow
 
 ## Product and architecture
 
-SyncDev is a real-time collaborative code editor and replayable engineering room built with React 17 (Vite + Tailwind CSS + CodeMirror 5) served from an ASP.NET Core 10 microservices backend with Aspire orchestration, EF Core 10 (PostgreSQL), SignalR, gRPC, and Kafka/Redpanda.
+SyncDev is a real-time collaborative code editor and replayable engineering room built with React 19 (Vite + Tailwind CSS + Radix UI + Lucide + CodeMirror 6 + `i18next`) served from an ASP.NET Core 10 microservices backend (including Razor-rendered public status and shareable report pages) with Aspire orchestration, EF Core 10 (PostgreSQL), SignalR, gRPC, and Kafka/Redpanda.
 
 Room-mode UX copy and workflows are centralized in `src/session/modes.js`. Keep the creation preview, workspace header, evidence drawer, evaluation labels, and report outcome driven by that configuration rather than duplicating mode-specific conditionals across components.
 

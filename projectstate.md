@@ -38,7 +38,7 @@
 - **Gateway (`services/SyncDev.Gateway/`):** `Program.cs`, `appsettings.json`, `Services/RoomSyncService.cs`, `Controllers/` (`CopilotController`, `ModelHubController`, `KnowledgeController` + Phase 1–4 controllers)
 - **Frontend UI (`src/`):** `src/components/CopilotDrawer.js` (+ `.test.js`), `src/components/WorkspaceHubBar.js`, `src/components/WorkspaceHeader.js`, `src/components/OutputPanel.js`, `src/Pages/EditorPage.js`, `src/utils/productApi.js`, `src/utils/signalrRoomTransport.js`
 - **AppHost & Tooling (`SyncDev.AppHost/`, root):** `SyncDev.AppHost.csproj` (`UserSecretsId`, VS MSBuild `DcpDir`/`AspireDashboardDir` fallback), `Program.cs` (`syncdev-piston:/piston/packages`, `full`/`lite` profiles), `appsettings.json`, `vite.config.js` (Chokidar v4 RegExp `watch.ignored` for `.vs`/`bin`/`obj`)
-- **Tests:** `src/**/*.test.js` (22 Vitest files, 86 tests); `tests/SyncDev.UnitTests/` (126 tests incl. `Phase8McpAndIntegrationsTests`, `Phase9GrowthAndSaaSTests`, `AgentWorkflowsTests`, `KnowledgeRagTests`, `SecurityHardeningRegressionTests`); `tests/SyncDev.Evals/` (4 eval tests); `tests/SyncDev.IntegrationTests/` (Testcontainers Postgres + Redpanda tests).
+- **Tests:** `src/**/*.test.js` (23 Vitest files, 87 tests); `tests/SyncDev.UnitTests/` (134 tests incl. `Phase8McpAndIntegrationsTests`, `Phase9GrowthAndSaaSTests`, `AgentWorkflowsTests`, `KnowledgeRagTests`, `SecurityHardeningRegressionTests`, `PistonBootstrapHostedServiceTests`); `tests/SyncDev.Evals/` (4 eval tests); `tests/SyncDev.IntegrationTests/` (10 Testcontainers Postgres + Redpanda tests).
 
 ---
 
@@ -85,15 +85,16 @@
 
 ## 7. Verification & Caveats
 
-- **`npm run verify` (`eslint . && vitest run && vite build`):** **PASS** (`22 test files, 86 passed`; React `19.3.1` + `i18next` + `eslint-plugin-i18next`, built into `services/SyncDev.Gateway/wwwroot`).
+- **`npm run verify` (`eslint . && vitest run && vite build`):** **PASS** (`23 test files, 87 passed`; React `19.3.1` + `i18next` + `eslint-plugin-i18next` enforced across all `src/**/*.js` except tests, built into `services/SyncDev.Gateway/wwwroot`).
 - **`dotnet build SyncDev.slnx --no-restore -c Release`:** **PASS** (16 projects, 0 Warnings, 0 Errors).
-- **`dotnet test tests/SyncDev.UnitTests -c Release --no-build`:** **PASS** (`126 passed, 0 failed, 0 skipped`).
+- **`dotnet test tests/SyncDev.UnitTests -c Release --no-build`:** **PASS** (`134 passed, 0 failed, 0 skipped`).
 - **`dotnet test tests/SyncDev.Evals -c Release --no-build`:** **PASS** (`4 passed, 0 failed, 0 skipped`).
 - **t01:** Fixed failing unit test `StartRunRejectsSecondActiveRunForSameRoom` - root cause: EF Core InMemory provider query tracking issue in `IntelligenceGrpcService.StartRun` active-run query; fix: added `.AsNoTracking()` to the query ensuring the InMemory provider correctly finds active runs per room.
 - **t02:** Generated EF migration ai_runs_one_active_per_room_idx and mapped Postgres 23505 to ResourceExhausted; added integration test (note: Docker unavailable)
 - **t03:** Committed remaining uncommitted Slice A files as ONE commit after running the full gate (git status, explicit path staging, dotnet build, dotnet test unit+Evals, commit "Phase 7 hardening slice A")
 - **t04:** Core schema: added RoomFileEntity (core.room_files: room_id, path, content, language, updated_at, unique (room_id,path), content max 100000 chars, path validated as safe relative path, max 20 files per room) to CoreDbContext with an EF migration (20261213215408_AddRoomFileEntity)
-- **`dotnet test SyncDev.slnx --no-build -c Release --filter "Category=Integration"`:** **PASS** (`6 passed, 0 failed, 0 skipped` incl. `KnowledgePostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`, `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`).
+- **`dotnet test tests/SyncDev.IntegrationTests -c Release --no-build`:** **PASS** (`10 passed, 0 failed, 0 skipped` incl. `KnowledgePostgresIntegrationTests`, `IntelligencePostgresIntegrationTests`, `ExecutionPostgresIntegrationTests`, `RoomSyncPostgresIntegrationTests`, `IntegrationsPostgresIntegrationTests`).
+- **2026-12-14 Hardening & Verification Pass:** Committed Piston bootstrap timeout handling + unit tests, lazy-loaded CodeMirror 6 language packs in `Editor.js` fixing `EditorPage.test.js` timeout, enforced TOTP 2FA sign-in challenge (`SyncDev.MfaPending` cookie + `POST /api/auth/totp/challenge` + `amr=mfa` + UI prompt), pinned outbound webhook connections via `SocketsHttpHandler.ConnectCallback` against DNS-rebinding SSRF, cached `/public/status` DB probe (15s) with fixed-window rate limiting, and extracted all remaining JSX literal strings across `src/` into `messages/en.json` under `eslint-plugin-i18next`.
 - **`docker compose -f deploy/compose.yaml config --quiet`:** **PASS**.
 - **Live Aspire `full` stack verification:** Visual Studio `F5` run of `SyncDev.AppHost` with WSL2 cgroup v2 + `ollama/ollama:0.6.8` confirmed all 10 Aspire resources (`postgres`/`syncdev`, `redpanda`, `ollama`, `piston`, and all 5 `syncdev-*` .NET services) online simultaneously (`syncdev-gateway` serving on `https://localhost:64707`). *(Note: Piston language runtimes inside `piston_packages` and Ollama model weights in `syncdev-ollama` are pulled separately as needed.)*
 
@@ -103,7 +104,6 @@
 
 ## 8. Next Step
 
-- Continue incremental string extraction across legacy `src/` components under `eslint-plugin-i18next` (`eslint.config.mjs`).
 - Re-evaluate `Microsoft.Agents.AI` when its `.NET 10`-compatible extension alignment is desired.
 - `/mcp` server with scoped, hashed PATs (`get_room_state`, `get_problem`, `list_checkpoints`, `run_code`, `run_visible_tests`, `propose_edit`, `create_checkpoint`, `search_knowledge`) + workspace MCP client allowlist + signed webhooks / `SyncDev.Integrations` workflows.
 
