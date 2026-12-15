@@ -24,6 +24,9 @@ public sealed record ModelCompletionResult(
     int PromptTokens,
     int CompletionTokens);
 
+/// <summary>One increment of a streamed completion. Token counts, when the provider reports them, arrive on any update.</summary>
+public sealed record ProviderStreamUpdate(string Delta, int? PromptTokens = null, int? CompletionTokens = null);
+
 public interface IProviderAdapter
 {
     Task<(bool Ok, string Message, IReadOnlyList<string> Models)> TestConnectionAsync(
@@ -35,6 +38,28 @@ public interface IProviderAdapter
         string systemPrompt,
         string userPrompt,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Streams a completion. Adapters that cannot stream inherit this default, which returns the whole answer as a
+    /// single update, so callers can always use the streaming path.
+    /// </summary>
+    IAsyncEnumerable<ProviderStreamUpdate> CompleteStreamingAsync(
+        ProviderTarget target,
+        string systemPrompt,
+        string userPrompt,
+        CancellationToken cancellationToken) =>
+        CompleteAsSingleUpdateAsync(this, target, systemPrompt, userPrompt, cancellationToken);
+
+    private static async IAsyncEnumerable<ProviderStreamUpdate> CompleteAsSingleUpdateAsync(
+        IProviderAdapter adapter,
+        ProviderTarget target,
+        string systemPrompt,
+        string userPrompt,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var result = await adapter.CompleteAsync(target, systemPrompt, userPrompt, cancellationToken);
+        yield return new ProviderStreamUpdate(result.Content, result.PromptTokens, result.CompletionTokens);
+    }
 }
 
 public sealed partial class DefaultProviderAdapter : IProviderAdapter
@@ -143,6 +168,131 @@ public sealed partial class DefaultProviderAdapter : IProviderAdapter
         var inputTokens = (int)(response.Usage?.InputTokenCount ?? EstimateTokens(systemPrompt.Length + userPrompt.Length));
         var outputTokens = (int)(response.Usage?.OutputTokenCount ?? EstimateTokens(content.Length));
         return new ModelCompletionResult(content, target.ModelId, target.ProviderType, inputTokens, outputTokens);
+    }
+
+    public async IAsyncEnumerable<ProviderStreamUpdate> CompleteStreamingAsync(
+        ProviderTarget target,
+        string systemPrompt,
+        string userPrompt,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+
+        if (string.Equals(target.ProviderType, "anthropic", StringComparison.OrdinalIgnoreCase))
+        {
+            await foreach (var update in CompleteAnthropicStreamingAsync(target, systemPrompt, userPrompt, cancellationToken))
+            {
+                yield return update;
+            }
+
+            yield break;
+        }
+
+        using var chatClient = CreateMicrosoftAiChatClient(target);
+        var messages = new List<ChatMessage>
+        {
+            new(ChatRole.System, systemPrompt),
+            new(ChatRole.User, userPrompt),
+        };
+
+        await foreach (var update in chatClient.GetStreamingResponseAsync(messages, cancellationToken: cancellationToken))
+        {
+            int? inputTokens = null;
+            int? outputTokens = null;
+            foreach (var content in update.Contents)
+            {
+                if (content is UsageContent usage)
+                {
+                    inputTokens = (int?)usage.Details.InputTokenCount ?? inputTokens;
+                    outputTokens = (int?)usage.Details.OutputTokenCount ?? outputTokens;
+                }
+            }
+
+            var text = update.Text ?? string.Empty;
+            if (text.Length > 0 || inputTokens is not null || outputTokens is not null)
+            {
+                yield return new ProviderStreamUpdate(text, inputTokens, outputTokens);
+            }
+        }
+    }
+
+    private async IAsyncEnumerable<ProviderStreamUpdate> CompleteAnthropicStreamingAsync(
+        ProviderTarget target,
+        string systemPrompt,
+        string userPrompt,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var http = _httpClientFactory.CreateClient("ai-provider");
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"{target.BaseUrl.TrimEnd('/')}/messages");
+        req.Headers.Add("x-api-key", target.ApiKey);
+        req.Headers.Add("anthropic-version", "2023-06-01");
+        req.Content = new StringContent(
+            JsonSerializer.Serialize(new
+            {
+                model = target.ModelId,
+                max_tokens = 1400,
+                stream = true,
+                system = systemPrompt,
+                messages = new[] { new { role = "user", content = userPrompt } },
+            }),
+            Encoding.UTF8,
+            "application/json");
+
+        using var resp = await http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        if (!resp.IsSuccessStatusCode)
+        {
+            throw new HttpRequestException($"Anthropic HTTP {(int)resp.StatusCode}", null, resp.StatusCode);
+        }
+
+        await using var body = await resp.Content.ReadAsStreamAsync(cancellationToken);
+        using var reader = new StreamReader(body);
+        int? inputTokens = null;
+        int? outputTokens = null;
+
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            if (!line.StartsWith("data:", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var json = line["data:".Length..].Trim();
+            if (json.Length == 0)
+            {
+                continue;
+            }
+
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var type = root.TryGetProperty("type", out var typeElement) ? typeElement.GetString() : null;
+            switch (type)
+            {
+                case "message_start"
+                    when root.TryGetProperty("message", out var message)
+                         && message.TryGetProperty("usage", out var startUsage)
+                         && startUsage.TryGetProperty("input_tokens", out var inTok):
+                    inputTokens = inTok.GetInt32();
+                    break;
+                case "content_block_delta"
+                    when root.TryGetProperty("delta", out var delta)
+                         && delta.TryGetProperty("text", out var text)
+                         && text.GetString() is { Length: > 0 } piece:
+                    yield return new ProviderStreamUpdate(piece);
+                    break;
+                case "message_delta"
+                    when root.TryGetProperty("usage", out var deltaUsage)
+                         && deltaUsage.TryGetProperty("output_tokens", out var outTok):
+                    outputTokens = outTok.GetInt32();
+                    break;
+                case "error":
+                    throw new InvalidOperationException("Anthropic reported a streaming error.");
+            }
+        }
+
+        if (inputTokens is not null || outputTokens is not null)
+        {
+            yield return new ProviderStreamUpdate(string.Empty, inputTokens, outputTokens);
+        }
     }
 
     private static IChatClient CreateMicrosoftAiChatClient(ProviderTarget target)

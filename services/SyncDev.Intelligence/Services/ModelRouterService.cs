@@ -43,15 +43,13 @@ public sealed partial class ModelRouterService
         _logger = logger;
     }
 
-    public async Task<(ModelCompletionResult Result, Guid AiRunId)> RouteAndCompleteAsync(
+    private sealed record RoutePlan(string WorkspaceId, DateTimeOffset Now, List<ProviderTarget> Targets);
+
+    /// <summary>Enforces budgets and builds the ordered provider fallback chain shared by both completion paths.</summary>
+    private async Task<RoutePlan> PlanRouteAsync(
         string workspaceId,
         string roomId,
         string taskRoute,
-        string workflow,
-        string callerRole,
-        string promptVersion,
-        string systemPrompt,
-        string userPrompt,
         CancellationToken cancellationToken)
     {
         var effectiveWorkspace = string.IsNullOrWhiteSpace(workspaceId) ? "anonymous" : workspaceId.Trim();
@@ -182,7 +180,26 @@ public sealed partial class ModelRouterService
                 "No AI provider is configured. Add one in Model Hub, or set NVIDIA_API_KEY in .env.local and restart.");
         }
 
-        var providerTimeout = TimeSpan.FromSeconds(Math.Clamp(_configuration.GetValue("AI:ProviderTimeoutSeconds", 60), 5, 300));
+        return new RoutePlan(effectiveWorkspace, now, targets);
+    }
+
+    private TimeSpan ProviderTimeout() =>
+        TimeSpan.FromSeconds(Math.Clamp(_configuration.GetValue("AI:ProviderTimeoutSeconds", 60), 5, 300));
+
+    public async Task<(ModelCompletionResult Result, Guid AiRunId)> RouteAndCompleteAsync(
+        string workspaceId,
+        string roomId,
+        string taskRoute,
+        string workflow,
+        string callerRole,
+        string promptVersion,
+        string systemPrompt,
+        string userPrompt,
+        CancellationToken cancellationToken)
+    {
+        var plan = await PlanRouteAsync(workspaceId, roomId, taskRoute, cancellationToken);
+        var targets = plan.Targets;
+        var providerTimeout = ProviderTimeout();
         var failures = new List<string>();
         Exception? lastError = null;
         foreach (var target in targets)
@@ -216,44 +233,140 @@ public sealed partial class ModelRouterService
             activity?.SetTag("gen_ai.usage.input_tokens", completion.PromptTokens);
             activity?.SetTag("gen_ai.usage.output_tokens", completion.CompletionTokens);
 
-            var aiRunId = Guid.NewGuid();
-            _db.AiRuns.Add(new AiRunEntity
-            {
-                AiRunId = aiRunId,
-                RoomId = roomId,
-                WorkspaceId = effectiveWorkspace,
-                Workflow = workflow,
-                CallerRole = callerRole,
-                ModelUsed = $"{completion.ProviderType}/{completion.ModelUsed}",
-                PromptVersion = promptVersion,
-                Status = "completed",
-                PromptTokens = completion.PromptTokens,
-                CompletionTokens = completion.CompletionTokens,
-                CreatedAt = now,
-                CompletedAt = _timeProvider.GetUtcNow(),
-            });
-
-            _db.UsageLedger.Add(new UsageLedgerEntity
-            {
-                UsageId = Guid.NewGuid(),
-                WorkspaceId = effectiveWorkspace,
-                RoomId = roomId,
-                AiRunId = aiRunId,
-                ProviderType = completion.ProviderType,
-                ModelId = completion.ModelUsed,
-                PromptTokens = completion.PromptTokens,
-                CompletionTokens = completion.CompletionTokens,
-                EstimatedUsd = EstimateUsd(completion.ProviderType, completion.PromptTokens, completion.CompletionTokens),
-                CreatedAt = _timeProvider.GetUtcNow(),
-            });
-
-            await _db.SaveChangesAsync(cancellationToken);
+            var aiRunId = await PersistRunAsync(plan, roomId, workflow, callerRole, promptVersion, completion, cancellationToken);
             return (completion, aiRunId);
         }
 
         throw new InvalidOperationException(
             $"AI providers unavailable: {string.Join("; ", failures)}.",
             lastError);
+    }
+
+    /// <summary>
+    /// Streaming variant of <see cref="RouteAndCompleteAsync"/>: <paramref name="onDelta"/> receives each piece of text
+    /// as the provider produces it. A provider that fails (or goes idle for the provider timeout) <b>before</b> its
+    /// first token is skipped in favour of the next route; once text has been delivered the failure is thrown to the
+    /// caller, because a different model cannot continue a half-written answer.
+    /// </summary>
+    public async Task<(ModelCompletionResult Result, Guid AiRunId)> RouteAndStreamAsync(
+        string workspaceId,
+        string roomId,
+        string taskRoute,
+        string workflow,
+        string callerRole,
+        string promptVersion,
+        string systemPrompt,
+        string userPrompt,
+        Func<string, CancellationToken, Task> onDelta,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(onDelta);
+
+        var plan = await PlanRouteAsync(workspaceId, roomId, taskRoute, cancellationToken);
+        var providerTimeout = ProviderTimeout();
+        var failures = new List<string>();
+        Exception? lastError = null;
+
+        foreach (var target in plan.Targets)
+        {
+            using var activity = ActivitySource.StartActivity($"ai.{workflow}", ActivityKind.Client);
+            activity?.SetTag("gen_ai.system", target.ProviderType);
+            activity?.SetTag("gen_ai.request.model", target.ModelId);
+            activity?.SetTag("syncdev.room_id", roomId);
+            activity?.SetTag("syncdev.ai.prompt_version", promptVersion);
+
+            var text = new System.Text.StringBuilder();
+            int? promptTokens = null;
+            int? completionTokens = null;
+            try
+            {
+                using var providerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                providerCts.CancelAfter(providerTimeout);
+                await foreach (var update in _adapter.CompleteStreamingAsync(target, systemPrompt, userPrompt, providerCts.Token))
+                {
+                    // Idle timeout: a provider that keeps producing text is never cut off mid-answer.
+                    providerCts.CancelAfter(providerTimeout);
+                    promptTokens = update.PromptTokens ?? promptTokens;
+                    completionTokens = update.CompletionTokens ?? completionTokens;
+                    if (update.Delta.Length > 0)
+                    {
+                        text.Append(update.Delta);
+                        await onDelta(update.Delta, cancellationToken);
+                    }
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && text.Length == 0)
+            {
+                lastError = ex;
+                var reason = ClassifyFailure(ex);
+                failures.Add($"{DescribeTarget(target)} {reason}");
+                activity?.SetStatus(ActivityStatusCode.Error, reason);
+                LogRouteFailed(_logger, target.ProviderType, target.ModelId, reason);
+                continue;
+            }
+
+            var completion = new ModelCompletionResult(
+                text.ToString(),
+                target.ModelId,
+                target.ProviderType,
+                promptTokens ?? EstimateTokens(systemPrompt.Length + userPrompt.Length),
+                completionTokens ?? EstimateTokens(text.Length));
+            activity?.SetTag("gen_ai.usage.input_tokens", completion.PromptTokens);
+            activity?.SetTag("gen_ai.usage.output_tokens", completion.CompletionTokens);
+
+            var aiRunId = await PersistRunAsync(plan, roomId, workflow, callerRole, promptVersion, completion, cancellationToken);
+            return (completion, aiRunId);
+        }
+
+        throw new InvalidOperationException(
+            $"AI providers unavailable: {string.Join("; ", failures)}.",
+            lastError);
+    }
+
+    private static int EstimateTokens(int characters) => Math.Max(1, characters / 4);
+
+    private async Task<Guid> PersistRunAsync(
+        RoutePlan plan,
+        string roomId,
+        string workflow,
+        string callerRole,
+        string promptVersion,
+        ModelCompletionResult completion,
+        CancellationToken cancellationToken)
+    {
+        var aiRunId = Guid.NewGuid();
+        _db.AiRuns.Add(new AiRunEntity
+        {
+            AiRunId = aiRunId,
+            RoomId = roomId,
+            WorkspaceId = plan.WorkspaceId,
+            Workflow = workflow,
+            CallerRole = callerRole,
+            ModelUsed = $"{completion.ProviderType}/{completion.ModelUsed}",
+            PromptVersion = promptVersion,
+            Status = "completed",
+            PromptTokens = completion.PromptTokens,
+            CompletionTokens = completion.CompletionTokens,
+            CreatedAt = plan.Now,
+            CompletedAt = _timeProvider.GetUtcNow(),
+        });
+
+        _db.UsageLedger.Add(new UsageLedgerEntity
+        {
+            UsageId = Guid.NewGuid(),
+            WorkspaceId = plan.WorkspaceId,
+            RoomId = roomId,
+            AiRunId = aiRunId,
+            ProviderType = completion.ProviderType,
+            ModelId = completion.ModelUsed,
+            PromptTokens = completion.PromptTokens,
+            CompletionTokens = completion.CompletionTokens,
+            EstimatedUsd = EstimateUsd(completion.ProviderType, completion.PromptTokens, completion.CompletionTokens),
+            CreatedAt = _timeProvider.GetUtcNow(),
+        });
+
+        await _db.SaveChangesAsync(cancellationToken);
+        return aiRunId;
     }
 
     /// <summary>Human-readable, secret-free label for a provider target (never includes URLs or keys).</summary>

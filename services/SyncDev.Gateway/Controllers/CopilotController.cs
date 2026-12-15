@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Grpc.Core;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
@@ -135,16 +136,20 @@ public sealed partial class CopilotController : ControllerBase
         }
     }
 
-    [HttpPost("chat")]
-    [EnableRateLimiting(ExecuteController.ExecuteRateLimitPolicy)]
-    public async Task<IActionResult> Chat(
+    private sealed record PreparedChat(CopilotChatRequest Grpc, string Visibility, string Mode);
+
+    /// <summary>
+    /// Shared by the JSON and streaming chat endpoints: authenticates the room member, enforces the room's AI policy,
+    /// resolves optional knowledge context and builds the gRPC request. Returns the HTTP error to send when refused.
+    /// </summary>
+    private async Task<(PreparedChat? Prepared, IActionResult? Error)> PrepareChatAsync(
         string roomId,
-        [FromBody] CopilotChatPostRequest request,
+        CopilotChatPostRequest request,
         CancellationToken cancellationToken)
     {
         if (request is null || string.IsNullOrWhiteSpace(request.Prompt))
         {
-            return BadRequest(new { message = "A prompt is required." });
+            return (null, BadRequest(new { message = "A prompt is required." }));
         }
 
         try
@@ -167,10 +172,10 @@ public sealed partial class CopilotController : ControllerBase
             _ = RoomPolicies.TryParseAiPolicy(room.AiPolicy, out var aiPolicy);
             if (!RoomPolicies.CanUseCopilotMode(role, aiPolicy, mode))
             {
-                return StatusCode(StatusCodes.Status403Forbidden, new
+                return (null, StatusCode(StatusCodes.Status403Forbidden, new
                 {
                     message = $"Room AI policy '{room.AiPolicy}' does not allow '{modeStr}' for role '{client.Role}'.",
-                });
+                }));
             }
 
             var docsRequested = request.UseDocs || request.Prompt.Contains("@docs", StringComparison.OrdinalIgnoreCase);
@@ -220,27 +225,55 @@ public sealed partial class CopilotController : ControllerBase
                 }
             }
 
+            var grpcRequest = new CopilotChatRequest
+            {
+                RoomId = roomId,
+                WorkspaceId = room.WorkspaceId?.ToString() ?? string.Empty,
+                ClientId = client.ClientId,
+                CallerRole = client.Role,
+                RoomMode = room.Mode,
+                AiPolicy = room.AiPolicy,
+                CopilotMode = modeStr,
+                ThreadVisibility = request.ThreadVisibility ?? "private",
+                AuthorName = client.Username,
+                Prompt = request.Prompt.Trim(),
+                Language = request.Language ?? room.Language,
+                Code = room.Code,
+                BaseRevision = request.BaseRevision ?? room.Revision,
+                Selection = request.Selection ?? string.Empty,
+                LatestOutput = request.LatestOutput ?? string.Empty,
+                DocsRequested = docsRequested,
+                DocsContext = docsContextJson,
+            };
+
+            var visibility = string.Equals(request.ThreadVisibility, "shared", StringComparison.OrdinalIgnoreCase)
+                ? "shared"
+                : "private";
+            return (new PreparedChat(grpcRequest, visibility, modeStr), null);
+        }
+        catch (RoomSyncException ex)
+        {
+            return (null, StatusCode(ex.StatusCode, new { message = ex.Message }));
+        }
+    }
+
+    [HttpPost("chat")]
+    [EnableRateLimiting(ExecuteController.ExecuteRateLimitPolicy)]
+    public async Task<IActionResult> Chat(
+        string roomId,
+        [FromBody] CopilotChatPostRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (prepared, error) = await PrepareChatAsync(roomId, request, cancellationToken);
+        if (prepared is null)
+        {
+            return error!;
+        }
+
+        try
+        {
             using var streamCall = _intelligence.Chat(
-                new CopilotChatRequest
-                {
-                    RoomId = roomId,
-                    WorkspaceId = room.WorkspaceId?.ToString() ?? string.Empty,
-                    ClientId = client.ClientId,
-                    CallerRole = client.Role,
-                    RoomMode = room.Mode,
-                    AiPolicy = room.AiPolicy,
-                    CopilotMode = modeStr,
-                    ThreadVisibility = request.ThreadVisibility ?? "private",
-                    AuthorName = client.Username,
-                    Prompt = request.Prompt.Trim(),
-                    Language = request.Language ?? room.Language,
-                    Code = room.Code,
-                    BaseRevision = request.BaseRevision ?? room.Revision,
-                    Selection = request.Selection ?? string.Empty,
-                    LatestOutput = request.LatestOutput ?? string.Empty,
-                    DocsRequested = docsRequested,
-                    DocsContext = docsContextJson,
-                },
+                prepared.Grpc,
                 deadline: LlmDeadline(),
                 cancellationToken: cancellationToken);
 
@@ -276,10 +309,8 @@ public sealed partial class CopilotController : ControllerBase
             var payload = new
             {
                 roomId,
-                visibility = string.Equals(request.ThreadVisibility, "shared", StringComparison.OrdinalIgnoreCase)
-                    ? "shared"
-                    : "private",
-                copilotMode = modeStr,
+                visibility = prepared.Visibility,
+                copilotMode = prepared.Mode,
                 content = content.ToString(),
                 proposal = TryParseJsonElement(proposalJson),
                 citations = TryParseJsonElement(citationsJson),
@@ -294,13 +325,131 @@ public sealed partial class CopilotController : ControllerBase
 
             return Ok(payload);
         }
-        catch (RoomSyncException ex)
-        {
-            return StatusCode(ex.StatusCode, new { message = ex.Message });
-        }
         catch (RpcException ex)
         {
             return MapRpcError(ex);
+        }
+    }
+
+    /// <summary>
+    /// Streaming variant of <see cref="Chat"/> (Server-Sent Events). Refusals made before streaming starts use normal
+    /// HTTP status codes; once the stream is open, problems are reported as an <c>error</c> event.
+    /// Events: <c>token</c> {text}, <c>citation</c> {citations}, <c>proposal</c> {proposal}, <c>done</c> {payload}, <c>error</c> {message, correlationId}.
+    /// </summary>
+    [HttpPost("chat/stream")]
+    [EnableRateLimiting(ExecuteController.ExecuteRateLimitPolicy)]
+    public async Task ChatStream(
+        string roomId,
+        [FromBody] CopilotChatPostRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (prepared, error) = await PrepareChatAsync(roomId, request, cancellationToken);
+        if (prepared is null)
+        {
+            await error!.ExecuteResultAsync(ControllerContext);
+            return;
+        }
+
+        Response.StatusCode = StatusCodes.Status200OK;
+        Response.ContentType = "text/event-stream";
+        Response.Headers.CacheControl = "no-cache, no-transform";
+        Response.Headers["X-Accel-Buffering"] = "no";
+        // An explicit identity encoding stops proxies (Caddy `encode gzip zstd`) from compressing, and so buffering, the stream.
+        Response.Headers.ContentEncoding = "identity";
+        HttpContext.Features.Get<IHttpResponseBodyFeature>()?.DisableBuffering();
+
+        async Task SendAsync(string eventName, object data)
+        {
+            await Response.WriteAsync(
+                $"event: {eventName}\ndata: {JsonSerializer.Serialize(data, JsonOptions)}\n\n",
+                cancellationToken);
+            await Response.Body.FlushAsync(cancellationToken);
+        }
+
+        try
+        {
+            using var streamCall = _intelligence.Chat(
+                prepared.Grpc,
+                deadline: LlmDeadline(),
+                cancellationToken: cancellationToken);
+
+            var content = new StringBuilder();
+            var proposalJson = string.Empty;
+            var citationsJson = string.Empty;
+            var modelUsed = string.Empty;
+            var failed = false;
+
+            await foreach (var chunk in streamCall.ResponseStream.ReadAllAsync(cancellationToken))
+            {
+                switch (chunk.Kind)
+                {
+                    case "token":
+                        content.Append(chunk.Content);
+                        await SendAsync("token", new { text = chunk.Content });
+                        break;
+                    case "citation" when !string.IsNullOrWhiteSpace(chunk.ProposalJson):
+                        citationsJson = chunk.ProposalJson;
+                        await SendAsync("citation", new { citations = TryParseJsonElement(citationsJson) });
+                        break;
+                    case "proposal" when !string.IsNullOrWhiteSpace(chunk.ProposalJson):
+                        proposalJson = chunk.ProposalJson;
+                        await SendAsync("proposal", new { proposal = TryParseJsonElement(proposalJson) });
+                        break;
+                    case "error":
+                        failed = true;
+                        await SendAsync("error", new { message = chunk.Content, correlationId = HttpContext.TraceIdentifier });
+                        break;
+                    case "done":
+                        modelUsed = chunk.Content;
+                        if (!string.IsNullOrWhiteSpace(chunk.ProposalJson))
+                        {
+                            proposalJson = chunk.ProposalJson;
+                        }
+
+                        break;
+                }
+            }
+
+            var payload = new
+            {
+                roomId,
+                visibility = prepared.Visibility,
+                copilotMode = prepared.Mode,
+                content = content.ToString(),
+                proposal = TryParseJsonElement(proposalJson),
+                citations = TryParseJsonElement(citationsJson),
+                modelUsed,
+            };
+
+            if (!failed)
+            {
+                if (payload.visibility == "shared")
+                {
+                    await _hubContext.Clients.Group($"room:{roomId}")
+                        .SendAsync("copilot-update", payload, cancellationToken);
+                }
+
+                await SendAsync("done", payload);
+            }
+        }
+        catch (RpcException ex)
+        {
+            LogIntelligenceFailure(_logger, ex, "ChatStream", roomId);
+            if (!cancellationToken.IsCancellationRequested)
+            {
+                var detail = ex.StatusCode is Grpc.Core.StatusCode.FailedPrecondition or Grpc.Core.StatusCode.InvalidArgument
+                    or Grpc.Core.StatusCode.ResourceExhausted or Grpc.Core.StatusCode.PermissionDenied
+                    ? ex.Status.Detail
+                    : ex.StatusCode == Grpc.Core.StatusCode.DeadlineExceeded
+                        ? "The AI model took too long to answer. Please try again."
+                        : "SyncDev Intelligence service is temporarily unavailable.";
+                await SendAsync("error", new { message = detail, correlationId = HttpContext.TraceIdentifier });
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The browser closed the stream (Stop button / navigation). Nothing to report; the gRPC call is cancelled
+            // through the same token and the Intelligence service keeps whatever was already generated.
         }
     }
 

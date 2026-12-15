@@ -13,7 +13,7 @@ using SyncDev.ServiceDefaults;
 
 namespace SyncDev.Intelligence.Services;
 
-public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcBase
+public sealed partial class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcBase
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -224,6 +224,14 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
             request.LatestOutput,
             docsBlock);
 
+        // Edit mode returns structured JSON that is only meaningful once complete, so it stays request/response.
+        // Every other mode streams tokens to the caller as the model produces them.
+        if (copilotMode != CopilotMode.Edit)
+        {
+            await StreamAnswerAsync(request, responseStream, threadId, role, promptDef, userPrompt, parsedDocs, ct);
+            return;
+        }
+
         ModelCompletionResult completion;
         try
         {
@@ -353,6 +361,142 @@ public sealed class IntelligenceGrpcService : IntelligenceGrpc.IntelligenceGrpcB
             IsFinal = true,
         }, ct);
     }
+
+    private async Task StreamAnswerAsync(
+        CopilotChatRequest request,
+        IServerStreamWriter<CopilotChatChunk> responseStream,
+        string threadId,
+        RoomRole role,
+        LoadedPrompt promptDef,
+        string userPrompt,
+        List<ParsedDocChunk> parsedDocs,
+        CancellationToken ct)
+    {
+        Task WriteChunkAsync(string kind, string content, string proposalJson, bool isFinal, CancellationToken token) =>
+            responseStream.WriteAsync(
+                new CopilotChatChunk
+                {
+                    ChunkId = $"chk-{Guid.NewGuid():N}",
+                    Kind = kind,
+                    Content = content,
+                    ProposalJson = proposalJson,
+                    IsFinal = isFinal,
+                },
+                token);
+
+        if (parsedDocs.Count > 0)
+        {
+            var citationSummary = parsedDocs
+                .Select(d => new { d.ChunkId, d.DocumentId, d.Title, d.HeadingPath, d.SourceType, d.RrfScore })
+                .ToList();
+            await WriteChunkAsync(
+                "citation",
+                $"Cited {citationSummary.Count} knowledge source(s)",
+                JsonSerializer.Serialize(citationSummary, JsonOptions),
+                false,
+                ct);
+        }
+
+        var streamed = new System.Text.StringBuilder();
+        ModelCompletionResult completion;
+        try
+        {
+            (completion, _) = await _router.RouteAndStreamAsync(
+                request.WorkspaceId,
+                request.RoomId,
+                "chat",
+                $"copilot-{request.CopilotMode}",
+                role.ToProtocolString(),
+                promptDef.Version,
+                promptDef.SystemPrompt,
+                userPrompt,
+                async (delta, token) =>
+                {
+                    streamed.Append(delta);
+                    await WriteChunkAsync("token", delta, string.Empty, false, token);
+                },
+                ct);
+        }
+        catch (BudgetExceededException ex)
+        {
+            throw new RpcException(new Status(StatusCode.ResourceExhausted, ex.Message));
+        }
+        catch (InvalidOperationException ex) when (streamed.Length == 0)
+        {
+            throw new RpcException(new Status(StatusCode.FailedPrecondition, ex.Message));
+        }
+        catch (Exception ex) when (streamed.Length > 0)
+        {
+            // The user already saw part of the answer. Keep it in the thread so a reload shows what they saw, and
+            // (unless they pressed Stop) tell the client why it ended early.
+            LogStreamInterrupted(_logger, ex, request.RoomId);
+            await SaveAssistantMessageAsync(
+                threadId, request, streamed.ToString(), "partial", promptDef.Version, CancellationToken.None);
+            if (!ct.IsCancellationRequested)
+            {
+                await WriteChunkAsync(
+                    "error",
+                    $"The AI response was interrupted ({ModelRouterService.ClassifyFailure(ex)}).",
+                    string.Empty,
+                    true,
+                    ct);
+            }
+
+            return;
+        }
+
+        var displayContent = completion.Content;
+        if (parsedDocs.Count > 0)
+        {
+            var sourceLabels = parsedDocs
+                .Select(d => string.IsNullOrEmpty(d.HeadingPath) ? d.Title : $"{d.Title} ({d.HeadingPath})")
+                .Distinct(StringComparer.Ordinal);
+            var suffix = $"\n\nSources: {string.Join(" · ", sourceLabels)}";
+            displayContent = $"{displayContent.TrimEnd()}{suffix}";
+            await WriteChunkAsync("token", suffix, string.Empty, false, ct);
+        }
+
+        await SaveAssistantMessageAsync(
+            threadId,
+            request,
+            displayContent,
+            $"{completion.ProviderType}/{completion.ModelUsed}",
+            promptDef.Version,
+            ct);
+
+        await WriteChunkAsync("done", $"{completion.ProviderType}/{completion.ModelUsed}", string.Empty, true, ct);
+    }
+
+    private async Task SaveAssistantMessageAsync(
+        string threadId,
+        CopilotChatRequest request,
+        string content,
+        string modelUsed,
+        string promptVersion,
+        CancellationToken ct)
+    {
+        _db.CopilotMessages.Add(new CopilotMessageEntity
+        {
+            MessageId = $"msg-{Guid.NewGuid():N}",
+            ThreadId = threadId,
+            RoomId = request.RoomId,
+            SenderRole = "assistant",
+            AuthorName = "SyncDev Copilot",
+            CopilotMode = request.CopilotMode,
+            Content = content,
+            ProposalJson = string.Empty,
+            ModelUsed = modelUsed,
+            PromptVersion = promptVersion,
+            CreatedAt = _timeProvider.GetUtcNow(),
+        });
+        await _db.SaveChangesAsync(ct);
+    }
+
+    [LoggerMessage(
+        EventId = 5120,
+        Level = LogLevel.Warning,
+        Message = "Streamed Copilot answer for room {RoomId} ended early.")]
+    private static partial void LogStreamInterrupted(ILogger logger, Exception exception, string roomId);
 
     public override async Task<EditorAssistResponse> Assist(EditorAssistRequest request, ServerCallContext context)
     {
