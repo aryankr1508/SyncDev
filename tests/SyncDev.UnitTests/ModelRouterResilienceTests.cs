@@ -28,6 +28,8 @@ public sealed class ModelRouterResilienceTests
 
         public List<string> InvokedTargets { get; } = [];
 
+        public List<string> InvokedModels { get; } = [];
+
         public Task<(bool Ok, string Message, IReadOnlyList<string> Models)> TestConnectionAsync(
             ProviderTarget target,
             CancellationToken cancellationToken) =>
@@ -40,25 +42,32 @@ public sealed class ModelRouterResilienceTests
             CancellationToken cancellationToken)
         {
             InvokedTargets.Add(target.ProviderConnectionId);
+            InvokedModels.Add(target.ModelId);
             return Task.FromResult(_script(target, cancellationToken));
         }
     }
 
-    private static (ModelRouterService Router, IntelligenceDbContext Db) CreateRouter(IProviderAdapter adapter)
+    private static (ModelRouterService Router, IntelligenceDbContext Db) CreateRouter(
+        IProviderAdapter adapter,
+        Dictionary<string, string?>? extraConfig = null)
     {
         var db = new IntelligenceDbContext(new DbContextOptionsBuilder<IntelligenceDbContext>()
             .UseInMemoryDatabase($"router-{Guid.NewGuid():N}")
             .Options);
         var protector = new ApiKeyProtector(DataProtectionProvider.Create("SyncDev.Tests"));
-        var config = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["AI:FallbackApiKey"] = FakeApiKey,
-                ["AI:FallbackBaseUrl"] = "https://llm.example.test/v1",
-                ["AI:FallbackModel"] = "cloud-model",
-                ["AI:OllamaUrl"] = "http://localhost:11434",
-            })
-            .Build();
+        var settings = new Dictionary<string, string?>
+        {
+            ["AI:FallbackApiKey"] = FakeApiKey,
+            ["AI:FallbackBaseUrl"] = "https://llm.example.test/v1",
+            ["AI:FallbackModel"] = "cloud-model",
+            ["AI:OllamaUrl"] = "http://localhost:11434",
+        };
+        foreach (var (key, value) in extraConfig ?? [])
+        {
+            settings[key] = value;
+        }
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
 
         return (new ModelRouterService(db, adapter, protector, config, TimeProvider.System, NullLogger<ModelRouterService>.Instance), db);
     }
@@ -116,6 +125,63 @@ public sealed class ModelRouterResilienceTests
         Assert.Contains("local Ollama (qwen2.5-coder:7b) model not found", ex.Message);
         Assert.DoesNotContain(FakeApiKey, ex.Message);
         Assert.DoesNotContain("llm.example.test", ex.Message);
+    }
+
+    [Fact]
+    public async Task EveryInteractiveRunGetsItsOwnIdempotencyKey()
+    {
+        // Regression: ai_runs.idempotency_key is unique in PostgreSQL; router runs used to leave it empty, so every
+        // Copilot answer after the first failed with 23505. (The in-memory provider does not enforce the index, so
+        // assert the keys directly.)
+        var adapter = new ScriptedAdapter((target, _) => new ModelCompletionResult("ok", target.ModelId, target.ProviderType, 1, 1));
+        var (router, db) = CreateRouter(adapter);
+        await using var _ = db;
+
+        await Route(router);
+        await Route(router);
+
+        var keys = await db.AiRuns.Select(r => r.IdempotencyKey).ToListAsync();
+        Assert.Equal(2, keys.Count);
+        Assert.All(keys, k => Assert.False(string.IsNullOrWhiteSpace(k)));
+        Assert.All(keys, k => Assert.True(k.Length <= 64));
+        Assert.Equal(2, keys.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
+    public async Task MissingPreferredOllamaModelFallsBackToSmallerPulledModel()
+    {
+        var adapter = new ScriptedAdapter((target, _) => target.ModelId switch
+        {
+            "qwen2.5-coder:1.5b" => new ModelCompletionResult("small model answer", target.ModelId, target.ProviderType, 1, 1),
+            "cloud-model" => throw new HttpRequestException("busy", null, HttpStatusCode.TooManyRequests),
+            _ => throw new InvalidOperationException($"model '{target.ModelId}' not found, try pulling it first"),
+        });
+        var (router, db) = CreateRouter(adapter, new Dictionary<string, string?>
+        {
+            ["AI:OllamaAutoPullModels:0"] = "qwen2.5-coder:1.5b",
+            ["AI:OllamaAutoPullModels:1"] = "nomic-embed-text",
+            ["AI:OllamaAutoPullModels:2"] = "qwen2.5-coder:7b",
+        });
+        await using var _ = db;
+
+        var (result, _) = await Route(router);
+
+        Assert.Equal("small model answer", result.Content);
+        // 7b first (preferred), then the 1.5b; the embedding model is never used for chat.
+        Assert.Equal(["cloud-model", "qwen2.5-coder:7b", "qwen2.5-coder:1.5b"], adapter.InvokedModels);
+    }
+
+    [Fact]
+    public void CancelledRequestIsClassifiedAsTimeoutEvenWhenItWrapsASocketError()
+    {
+        // A cancelled HTTP read surfaces as TaskCanceledException -> IOException -> SocketException (operation aborted).
+        var wrapped = new TaskCanceledException(
+            "The operation was canceled.",
+            new IOException("Unable to read data from the transport connection.", new System.Net.Sockets.SocketException(995)));
+
+        Assert.Equal("timed out", ModelRouterService.ClassifyFailure(wrapped));
+        Assert.Equal("is unreachable", ModelRouterService.ClassifyFailure(
+            new HttpRequestException("connect failed", new System.Net.Sockets.SocketException(10061))));
     }
 
     [Fact]

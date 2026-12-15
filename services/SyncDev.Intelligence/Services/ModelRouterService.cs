@@ -167,6 +167,22 @@ public sealed partial class ModelRouterService
                 string.Empty,
                 ollamaModel,
                 true));
+
+            // While the preferred model is still downloading (the 7B is ~4.7 GB), let a smaller auto-pulled model
+            // answer instead. A missing model fails fast with "model not found", so this costs little.
+            if (taskRoute != "completion")
+            {
+                var extraModels = (_configuration.GetSection("AI:OllamaAutoPullModels").Get<string[]>() ?? [])
+                    .Select(m => m.Trim())
+                    .Where(m => m.Length > 0
+                        && !string.Equals(m, ollamaModel, StringComparison.OrdinalIgnoreCase)
+                        && !m.Contains("embed", StringComparison.OrdinalIgnoreCase)) // embedding models cannot chat
+                    .Distinct(StringComparer.OrdinalIgnoreCase);
+                foreach (var model in extraModels)
+                {
+                    targets.Add(new ProviderTarget("builtin-ollama", "ollama", defaultOllamaUrl, string.Empty, model, true));
+                }
+            }
         }
 
         if (targets.Count == 0)
@@ -335,9 +351,12 @@ public sealed partial class ModelRouterService
         CancellationToken cancellationToken)
     {
         var aiRunId = Guid.NewGuid();
-        _db.AiRuns.Add(new AiRunEntity
+        var run = new AiRunEntity
         {
             AiRunId = aiRunId,
+            // ai_runs.idempotency_key is unique. Interactive calls are not deduplicated, so each one gets its own key;
+            // leaving it empty made every call after the first fail with a duplicate-key error.
+            IdempotencyKey = $"interactive-{aiRunId:N}",
             RoomId = roomId,
             WorkspaceId = plan.WorkspaceId,
             Workflow = workflow,
@@ -349,9 +368,10 @@ public sealed partial class ModelRouterService
             CompletionTokens = completion.CompletionTokens,
             CreatedAt = plan.Now,
             CompletedAt = _timeProvider.GetUtcNow(),
-        });
+        };
+        _db.AiRuns.Add(run);
 
-        _db.UsageLedger.Add(new UsageLedgerEntity
+        var usage = new UsageLedgerEntity
         {
             UsageId = Guid.NewGuid(),
             WorkspaceId = plan.WorkspaceId,
@@ -363,9 +383,22 @@ public sealed partial class ModelRouterService
             CompletionTokens = completion.CompletionTokens,
             EstimatedUsd = EstimateUsd(completion.ProviderType, completion.PromptTokens, completion.CompletionTokens),
             CreatedAt = _timeProvider.GetUtcNow(),
-        });
+        };
+        _db.UsageLedger.Add(usage);
 
-        await _db.SaveChangesAsync(cancellationToken);
+        try
+        {
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        catch
+        {
+            // Do not leave the rejected rows tracked: the caller's next SaveChanges (e.g. storing the assistant
+            // message) would otherwise retry them and fail with the same error.
+            _db.Entry(usage).State = EntityState.Detached;
+            _db.Entry(run).State = EntityState.Detached;
+            throw;
+        }
+
         return aiRunId;
     }
 
@@ -378,8 +411,15 @@ public sealed partial class ModelRouterService
     };
 
     /// <summary>Maps a provider exception to a short reason the user can act on. Exception text is never echoed.</summary>
-    internal static string ClassifyFailure(Exception exception)
+    public static string ClassifyFailure(Exception exception)
     {
+        // A cancelled request wraps the aborted socket read (SocketException), so check for the timeout first;
+        // otherwise a slow provider would be reported as "unreachable".
+        if (exception is OperationCanceledException)
+        {
+            return "timed out";
+        }
+
         for (var e = exception; e is not null; e = e.InnerException)
         {
             switch (e)
@@ -393,11 +433,6 @@ public sealed partial class ModelRouterService
                 case TimeoutException:
                     return "timed out";
             }
-        }
-
-        if (exception is OperationCanceledException)
-        {
-            return "timed out";
         }
 
         if (exception.Message.Contains("not found", StringComparison.OrdinalIgnoreCase))

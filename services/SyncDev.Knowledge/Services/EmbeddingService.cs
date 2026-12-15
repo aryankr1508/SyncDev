@@ -32,16 +32,22 @@ public sealed partial class OllamaKnowledgeEmbeddingService : IKnowledgeEmbeddin
         {
             try
             {
+                // A busy Ollama (e.g. loading or pulling a large chat model) must not stall search for the default
+                // 100 s HttpClient timeout: give up quickly and use the deterministic vector instead.
+                using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                timeoutCts.CancelAfter(TimeSpan.FromSeconds(
+                    Math.Clamp(_configuration.GetValue("AI:EmbeddingTimeoutSeconds", 15), 1, 120)));
                 using var client = new OllamaApiClient(new Uri(ollamaUrl), KnowledgeDbContext.FixedEmbeddingModel);
                 IEmbeddingGenerator<string, Embedding<float>> generator = client;
-                var embedding = await generator.GenerateVectorAsync(text, cancellationToken: cancellationToken);
+                var embedding = await generator.GenerateVectorAsync(text, cancellationToken: timeoutCts.Token);
                 if (embedding.Length == KnowledgeDbContext.FixedEmbeddingDimensions)
                 {
                     return new Vector(embedding.ToArray());
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
+                // Only the caller's own cancellation propagates; a timeout or Ollama error falls back.
                 LogOllamaEmbeddingFallback(_logger, ex);
             }
         }

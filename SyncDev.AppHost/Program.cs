@@ -98,12 +98,14 @@ else
         // A fresh Ollama container has no models; Intelligence pulls these in the background so the local fallback works.
         // Set AppHost:PullLargeModels=false on low-RAM machines to use the 1.5B model for chat as well.
         .WithEnvironment("AI__OllamaAutoPullModels__0", "qwen2.5-coder:1.5b")
+        // Knowledge search embeds with this model (~270 MB); without it search uses a weaker deterministic vector.
+        .WithEnvironment("AI__OllamaAutoPullModels__1", "nomic-embed-text")
         .WaitFor(ollama);
 
     var pullLargeModels = !string.Equals(builder.Configuration["AppHost:PullLargeModels"], "false", StringComparison.OrdinalIgnoreCase);
     if (pullLargeModels)
     {
-        intelligence.WithEnvironment("AI__OllamaAutoPullModels__1", "qwen2.5-coder:7b");
+        intelligence.WithEnvironment("AI__OllamaAutoPullModels__2", "qwen2.5-coder:7b");
     }
     else
     {
