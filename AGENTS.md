@@ -28,7 +28,7 @@ Runtime flow:
 
 1. Vite builds the React SPA (`npm run build`) into `services/SyncDev.Gateway/wwwroot`.
 2. `src/socket.js` defaults to `SignalRRoomTransport` (`src/utils/signalrRoomTransport.js`) over `/hubs/room` (retaining `VercelRoomTransport` only as an explicit HTTP fallback against `/api/room-sync` when `REACT_APP_SYNC_TRANSPORT=vercel`).
-3. `SyncDev.Gateway` serves the SPA, REST room/replay APIs (`/api/room-sync`, `/api/execute`, `/api/rooms/{roomId}/evaluate`, `/api/rooms/{roomId}/replay`), and SignalR `RoomHub`, backed by PostgreSQL (`core` schema via `CoreDbContext`).
+3. `SyncDev.Gateway` serves the SPA, REST room/replay APIs (`/api/room-sync`, `/api/execute`, `/api/rooms/{roomId}/evaluate`, `/api/rooms/{roomId}/replay`, and Copilot chat including the streaming `/api/rooms/{roomId}/copilot/chat/stream` SSE endpoint), and SignalR `RoomHub`, backed by PostgreSQL (`core` schema via `CoreDbContext`).
 4. `SyncDev.Execution` runs server-side code execution and verified evaluation over gRPC (`ExecutionGrpc`) using a dedicated Piston container for Python, Java, C, C++, C#, JavaScript, TypeScript, Go, Rust, PHP, Ruby, and SQLite SQL (JavaScript also supports fast in-browser execution in a Web Worker, labeled client-side). Results are persisted with SHA-256 code/test hashes in the `execution` schema (`ExecutionDbContext`) and published via transactional outbox.
 5. `SyncDev.Integrations`, `SyncDev.Intelligence`, and `SyncDev.Knowledge` communicate via Protobuf events (`SyncDev.Contracts` / `SyncDev.Messaging`) over Redpanda/Kafka (or `InMemory` in Aspire `lite` profile / unit tests) with PostgreSQL transactional inboxes (`IInboxStore`).
 

@@ -245,6 +245,19 @@ public sealed class StreamingCopilotTests
         var saved = await db.CopilotMessages.SingleAsync(m => m.SenderRole == "assistant");
         Assert.Equal("## Fix\nUse a loop.", saved.Content);
         Assert.Contains("ollama/", saved.ModelUsed);
+        Assert.Equal("copilot-ask.v2", saved.PromptVersion);
+    }
+
+    [Fact]
+    public void AskPromptV2AsksForShortStructuredMarkdownAndKeepsTheUntrustedDataRule()
+    {
+        var prompt = PromptCatalog.Load("copilot-ask.v2");
+
+        Assert.Equal("copilot-ask.v2", prompt.Version);
+        Assert.Contains("Markdown", prompt.SystemPrompt);
+        Assert.Contains("untrusted", prompt.SystemPrompt);
+        // Other workflows keep the original prompt until they are migrated deliberately.
+        Assert.Equal("copilot-ask.v1", PromptCatalog.Load("copilot-ask.v1").Version);
     }
 
     [Fact]

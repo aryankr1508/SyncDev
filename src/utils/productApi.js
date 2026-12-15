@@ -1,3 +1,6 @@
+import { t } from '../i18n/messages';
+import { createSseParser } from './sseParser';
+
 const parseJson = async (response) => {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
@@ -117,6 +120,67 @@ export const chatCopilot = async (roomId, payload) =>
             body: JSON.stringify(payload),
         })
     );
+
+/**
+ * Streams a Copilot answer (Server-Sent Events). `onToken(text)` fires for every piece of text as it arrives;
+ * resolves with the final payload (same shape as `chatCopilot`). Rejects with the server's message on an `error`
+ * event, and with an `AbortError` when `signal` is aborted (the caller decides whether to keep the partial text).
+ */
+export const streamCopilot = async (roomId, payload, { signal, onToken, onCitation, onProposal } = {}) => {
+    const response = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/copilot/chat/stream`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+        body: JSON.stringify(payload),
+        signal,
+    });
+
+    if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.message || `Request failed (${response.status})`);
+    }
+
+    let finalPayload = null;
+    let failure = null;
+    const parser = createSseParser(({ event, data }) => {
+        let parsed;
+        try {
+            parsed = JSON.parse(data);
+        } catch (parseError) {
+            return; // a malformed event is skipped rather than aborting the whole answer
+        }
+
+        if (event === 'token') onToken?.(parsed.text || '');
+        else if (event === 'citation') onCitation?.(parsed.citations || []);
+        else if (event === 'proposal') onProposal?.(parsed.proposal || null);
+        else if (event === 'done') finalPayload = parsed;
+        else if (event === 'error') failure = parsed;
+    });
+
+    if (response.body?.getReader) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            parser.push(decoder.decode(value, { stream: true }));
+        }
+        parser.push(decoder.decode());
+    } else {
+        parser.push(await response.text());
+    }
+    parser.flush();
+
+    if (failure) {
+        const error = new Error(failure.message || t('copilot.streamEnded'));
+        error.correlationId = failure.correlationId;
+        throw error;
+    }
+    if (!finalPayload) {
+        throw new Error(t('copilot.streamEnded'));
+    }
+    return finalPayload;
+};
 
 export const assistCode = async (roomId, payload) =>
     parseJson(

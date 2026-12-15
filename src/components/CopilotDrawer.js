@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { t } from '../i18n/messages';
+import MarkdownMessage from './copilot/MarkdownMessage';
 import {
     applyAiProposal,
     assistCode,
@@ -14,6 +15,7 @@ import {
     saveAiProvider,
     saveAiRoute,
     startAgentRun,
+    streamCopilot,
     testAiProvider,
     verifyAiProposal,
 } from '../utils/productApi';
@@ -22,6 +24,23 @@ const inputClass =
     'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-sync dark:border-[#29344e] dark:bg-[#0a1023] dark:text-slate-100';
 
 const SLASH_CHIPS = ['/fix', '/explain', '/refactor', '/complexity', '@docs'];
+
+const WIDTH_STORAGE_KEY = 'syncdev.copilot.width';
+const MIN_WIDTH = 380;
+const DEFAULT_WIDTH = 480;
+const PARTIAL_MODEL_MARKER = 'partial';
+
+const clampWidth = (value) =>
+    Math.min(Math.max(value, MIN_WIDTH), Math.max(MIN_WIDTH, Math.round(window.innerWidth * 0.8)));
+
+const readStoredWidth = () => {
+    try {
+        const stored = Number(window.localStorage.getItem(WIDTH_STORAGE_KEY));
+        return stored ? clampWidth(stored) : DEFAULT_WIDTH;
+    } catch (error) {
+        return DEFAULT_WIDTH;
+    }
+};
 
 const CopilotDrawer = ({
     open,
@@ -61,6 +80,63 @@ const CopilotDrawer = ({
     const [testModels, setTestModels] = useState([]);
     const [lastPrePatchCode, setLastPrePatchCode] = useState('');
     const [activeRun, setActiveRun] = useState(null);
+    const [streaming, setStreaming] = useState(false);
+    const [width, setWidth] = useState(readStoredWidth);
+    const historyLoadedForRef = useRef('');
+    const widthRef = useRef(width);
+    const streamAbortRef = useRef(null);
+    const scrollRef = useRef(null);
+    const stickToBottomRef = useRef(true);
+
+    // Stop an in-flight answer if the drawer is unmounted (room left), so the server stops generating too.
+    useEffect(() => () => streamAbortRef.current?.abort(), []);
+
+    // Keep the newest text in view while an answer streams, unless the reader scrolled up to re-read something.
+    useEffect(() => {
+        const el = scrollRef.current;
+        if (el && stickToBottomRef.current) {
+            el.scrollTop = el.scrollHeight;
+        }
+    }, [messages]);
+
+    const onMessagesScroll = () => {
+        const el = scrollRef.current;
+        if (el) {
+            stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        }
+    };
+
+    const applyWidth = (next, persist) => {
+        const clamped = clampWidth(next);
+        widthRef.current = clamped;
+        setWidth(clamped);
+        if (persist) {
+            try {
+                window.localStorage.setItem(WIDTH_STORAGE_KEY, String(clamped));
+            } catch (error) {
+                // Storage can be unavailable (private mode); the width just won't be remembered.
+            }
+        }
+    };
+
+    const startResize = (event) => {
+        event.preventDefault();
+        const startX = event.clientX;
+        const startWidth = widthRef.current;
+        const onMove = (moveEvent) => applyWidth(startWidth + (startX - moveEvent.clientX), false);
+        const onUp = () => {
+            window.removeEventListener('pointermove', onMove);
+            window.removeEventListener('pointerup', onUp);
+            applyWidth(widthRef.current, true);
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+    };
+
+    const onResizeKey = (event) => {
+        if (event.key === 'ArrowLeft') applyWidth(widthRef.current + 24, true);
+        if (event.key === 'ArrowRight') applyWidth(widthRef.current - 24, true);
+    };
 
     const canEditMode =
         currentRole === 'host' ||
@@ -73,11 +149,17 @@ const CopilotDrawer = ({
     }, [initialPrompt]);
 
     useEffect(() => {
-        if (!open || !roomId || !clientId || !clientToken) return undefined;
+        // Reopening the drawer keeps the in-memory thread (including an answer that is still streaming), so history
+        // is fetched once per room.
+        if (!open || !roomId || !clientId || !clientToken || historyLoadedForRef.current === roomId) return undefined;
         let cancelled = false;
         listCopilotMessages(roomId, { clientId, clientToken })
             .then((data) => {
-                if (!cancelled) setMessages(data.messages || []);
+                if (cancelled) return;
+                historyLoadedForRef.current = roomId;
+                // The fetch started before anything typed while it loaded, so history goes first and the
+                // messages created locally in the meantime are kept rather than overwritten.
+                setMessages((cur) => [...(data.messages || []), ...cur]);
             })
             .catch(() => undefined);
         return () => {
@@ -122,6 +204,65 @@ const CopilotDrawer = ({
             }
         } catch (err) {
             toast.error(err.message);
+        }
+    };
+
+    // Streams an Ask-mode answer into a placeholder message so text appears as the model writes it.
+    // Stop keeps what has been received; an error keeps it too (the server also stores the partial answer).
+    const streamAnswer = async (chatPayload) => {
+        const pendingId = `a-${Date.now()}`;
+        const controller = new AbortController();
+        streamAbortRef.current = controller;
+        stickToBottomRef.current = true;
+        setStreaming(true);
+
+        const update = (changes) =>
+            setMessages((cur) => cur.map((m) => (m.messageId === pendingId ? { ...m, ...changes } : m)));
+        const dropIfEmpty = () =>
+            setMessages((cur) => cur.filter((m) => !(m.messageId === pendingId && !m.content)));
+
+        setMessages((cur) => [
+            ...cur,
+            {
+                messageId: pendingId,
+                senderRole: 'assistant',
+                authorName: 'SyncDev Copilot',
+                visibility: chatPayload.threadVisibility,
+                copilotMode: chatPayload.copilotMode,
+                content: '',
+                streaming: true,
+            },
+        ]);
+
+        try {
+            const reply = await streamCopilot(roomId, chatPayload, {
+                signal: controller.signal,
+                onToken: (piece) =>
+                    setMessages((cur) =>
+                        cur.map((m) => (m.messageId === pendingId ? { ...m, content: m.content + piece } : m))
+                    ),
+                onCitation: (citations) => update({ citations }),
+            });
+            update({
+                streaming: false,
+                visibility: reply.visibility,
+                copilotMode: reply.copilotMode,
+                content: reply.content,
+                proposal: reply.proposal,
+                citations: reply.citations || [],
+                modelUsed: reply.modelUsed,
+            });
+        } catch (error) {
+            if (error.name === 'AbortError') {
+                update({ streaming: false, stopped: true });
+            } else {
+                update({ streaming: false, interrupted: true });
+                toast.error(error.message);
+            }
+            dropIfEmpty();
+        } finally {
+            streamAbortRef.current = null;
+            setStreaming(false);
         }
     };
 
@@ -188,7 +329,7 @@ const CopilotDrawer = ({
                         authorName: `Agent (${snapshot.workflow})`,
                         visibility: 'private',
                         copilotMode: 'agent',
-                        content: snapshot.steps?.map((s) => `• [${s.kind}] ${s.summary}`).join('\n') || `Run ${snapshot.status}`,
+                        content: snapshot.steps?.map((s) => `- **${s.kind}** — ${s.summary}`).join('\n') || `Run ${snapshot.status}`,
                         proposal: snapshot.proposal
                             ? {
                                 ...snapshot.proposal,
@@ -201,7 +342,7 @@ const CopilotDrawer = ({
                 return;
             }
 
-            const reply = await chatCopilot(roomId, {
+            const chatPayload = {
                 clientId,
                 clientToken,
                 prompt: text,
@@ -211,7 +352,15 @@ const CopilotDrawer = ({
                 latestOutput: includeOutput ? latestStderr : '',
                 baseRevision,
                 useDocs,
-            });
+            };
+
+            if (mode !== 'edit') {
+                await streamAnswer(chatPayload);
+                return;
+            }
+
+            // Edit mode returns a structured patch that is only meaningful once complete, so it is not streamed.
+            const reply = await chatCopilot(roomId, chatPayload);
             setMessages((cur) => [
                 ...cur,
                 {
@@ -315,8 +464,20 @@ const CopilotDrawer = ({
             />
             <aside
                 aria-label="SyncDev Copilot"
-                className="absolute inset-y-0 right-0 z-50 flex w-full max-w-[430px] flex-col border-l border-slate-200 bg-white/98 shadow-[-24px_0_70px_rgba(30,45,70,0.18)] backdrop-blur-xl dark:border-[#26314a] dark:bg-[#070d1f]/98"
+                style={{ width: `${width}px` }}
+                className="absolute inset-y-0 right-0 z-50 flex max-w-full flex-col border-l border-slate-200 bg-white/98 shadow-[-24px_0_70px_rgba(30,45,70,0.18)] backdrop-blur-xl dark:border-[#26314a] dark:bg-[#070d1f]/98"
             >
+                <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label={t('copilot.resize')}
+                    aria-valuenow={width}
+                    aria-valuemin={MIN_WIDTH}
+                    tabIndex={0}
+                    onPointerDown={startResize}
+                    onKeyDown={onResizeKey}
+                    className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize transition hover:bg-sync/40 focus-visible:bg-sync/60 focus-visible:outline-none"
+                />
                 <header className="border-b border-slate-200 px-4 py-3 dark:border-[#26314a]">
                     <div className="flex items-center justify-between gap-2">
                         <div>
@@ -520,7 +681,11 @@ const CopilotDrawer = ({
                     </section>
                 )}
 
-                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+                <div
+                    ref={scrollRef}
+                    onScroll={onMessagesScroll}
+                    className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4"
+                >
                     {latestStderr && canEditMode && (
                         <button
                             type="button"
@@ -585,11 +750,33 @@ const CopilotDrawer = ({
                         >
                             <div className="mb-1 flex items-center justify-between text-[10px] font-bold text-slate-400">
                                 <span>{t('copilot.msgHeader', { author: msg.authorName, visibility: msg.visibility })}</span>
-                                {msg.modelUsed && <span className="font-mono">{msg.modelUsed}</span>}
+                                {msg.modelUsed && msg.modelUsed !== PARTIAL_MODEL_MARKER && (
+                                    <span className="font-mono">{msg.modelUsed}</span>
+                                )}
                             </div>
-                            <p className="whitespace-pre-wrap text-slate-800 dark:text-slate-100">
-                                {msg.content}
-                            </p>
+                            {msg.senderRole === 'user' ? (
+                                <p className="whitespace-pre-wrap text-slate-800 dark:text-slate-100">{msg.content}</p>
+                            ) : msg.streaming && !msg.content ? (
+                                <p role="status" className="animate-pulse text-slate-500 dark:text-slate-400">
+                                    {t('copilot.thinking')}
+                                </p>
+                            ) : (
+                                <MarkdownMessage content={msg.content} />
+                            )}
+                            {msg.streaming && msg.content && (
+                                <span
+                                    aria-hidden="true"
+                                    className="ml-0.5 inline-block h-3 w-1.5 animate-pulse bg-sync align-middle"
+                                />
+                            )}
+                            {(msg.interrupted || msg.modelUsed === PARTIAL_MODEL_MARKER) && (
+                                <p className="mt-1 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                                    {t('copilot.interrupted')}
+                                </p>
+                            )}
+                            {msg.stopped && (
+                                <p className="mt-1 text-[10px] font-semibold text-slate-400">{t('copilot.stopped')}</p>
+                            )}
                             {msg.citations?.length > 0 && (
                                 <div className="mt-2 flex flex-wrap gap-1" aria-label="Knowledge citations">
                                     {msg.citations.map((cite, idx) => (
@@ -694,13 +881,23 @@ const CopilotDrawer = ({
                             }
                             className={inputClass}
                         />
-                        <button
-                            type="submit"
-                            disabled={busy || !prompt.trim()}
-                            className="rounded-lg bg-sync px-3 py-1.5 text-xs font-extrabold text-[#062015] disabled:opacity-45"
-                        >
-                            {busy ? '...' : t('copilot.send')}
-                        </button>
+                        {streaming ? (
+                            <button
+                                type="button"
+                                onClick={() => streamAbortRef.current?.abort()}
+                                className="rounded-lg border border-rose-400/60 px-3 py-1.5 text-xs font-extrabold text-rose-500 transition hover:bg-rose-500/10"
+                            >
+                                {t('copilot.stop')}
+                            </button>
+                        ) : (
+                            <button
+                                type="submit"
+                                disabled={busy || !prompt.trim()}
+                                className="rounded-lg bg-sync px-3 py-1.5 text-xs font-extrabold text-[#062015] disabled:opacity-45"
+                            >
+                                {busy ? '...' : t('copilot.send')}
+                            </button>
+                        )}
                     </div>
                 </form>
             </aside>

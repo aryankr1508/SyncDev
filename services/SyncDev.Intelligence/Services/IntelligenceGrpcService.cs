@@ -209,7 +209,7 @@ public sealed partial class IntelligenceGrpcService : IntelligenceGrpc.Intellige
             ? "copilot-hints-only.v1"
             : copilotMode == CopilotMode.Edit
                 ? "copilot-edit.v1"
-                : "copilot-ask.v1";
+                : "copilot-ask.v2";
         var promptDef = PromptCatalog.Load(promptName);
         var docsBlock = parsedDocs.Count > 0
             ? string.Join("\n\n", parsedDocs.Select((d, idx) =>
