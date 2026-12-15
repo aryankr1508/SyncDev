@@ -105,9 +105,13 @@ const EditorPage = () => {
     const [activeFilePath, setActiveFilePath] = useState('');
 
     const refreshFiles = async () => {
-        if (!roomId) return;
+        if (!roomId || !socket?.id || !roomSession?.clientToken) return;
         try {
-            const data = await listRoomFiles(roomId);
+            const data = await listRoomFiles({
+                roomId,
+                clientId: socket.id,
+                clientToken: roomSession.clientToken,
+            });
             if (Array.isArray(data?.files)) {
                 setRoomFiles(data.files);
             }
@@ -118,12 +122,26 @@ const EditorPage = () => {
 
     useEffect(() => {
         refreshFiles();
-    }, [roomId]);
+    }, [roomId, socket?.id, roomSession?.clientToken]);
+
+    useEffect(() => {
+        if (!socket?.on || !socket?.off) return undefined;
+        const onFilesUpdated = () => {
+            refreshFiles();
+        };
+        socket.on('files-updated', onFilesUpdated);
+        return () => socket.off('files-updated', onFilesUpdated);
+    }, [socket, roomId, roomSession?.clientToken]);
 
     const handleSelectFile = async (path) => {
-        if (!roomId || !path) return;
+        if (!roomId || !path || !socket?.id || !roomSession?.clientToken) return;
         try {
-            const file = await getRoomFile(roomId, path);
+            const file = await getRoomFile({
+                roomId,
+                clientId: socket.id,
+                clientToken: roomSession.clientToken,
+                path,
+            });
             setActiveFilePath(file.path);
             if (typeof file.content === 'string') {
                 codeRef.current = file.content;

@@ -126,4 +126,13 @@ describe('SignalRRoomTransport and initSocket', () => {
         expect(onCode).toHaveBeenCalledWith({ code: 'peer-code', revision: 'rev-peer' });
         expect(onState).toHaveBeenCalledTimes(2);
     });
+
+    it('forwards files-updated hub events to listeners', () => {
+        const transport = new SignalRRoomTransport('/hubs/room');
+        const onFilesUpdated = vi.fn();
+        transport.on('files-updated', onFilesUpdated);
+
+        mockHandlers.get('files-updated')({ roomId: 'room-1', action: 'save-file', path: 'app.js' });
+        expect(onFilesUpdated).toHaveBeenCalledWith({ roomId: 'room-1', action: 'save-file', path: 'app.js' });
+    });
 });

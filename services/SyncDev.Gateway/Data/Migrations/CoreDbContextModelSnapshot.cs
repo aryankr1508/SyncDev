@@ -637,7 +637,7 @@ namespace SyncDev.Gateway.Data.Migrations
 
                     b.ToTable("syncdev_room_events", "core", t =>
                         {
-                            t.HasCheckConstraint("ck_syncdev_room_events_type", "event_type IN ('code', 'checkpoint', 'restore', 'run', 'test-run', 'settings', 'role', 'ai-patch')");
+                            t.HasCheckConstraint("ck_syncdev_room_events_type", "event_type IN ('code', 'checkpoint', 'restore', 'run', 'test-run', 'settings', 'role', 'ai-patch', 'file-save', 'file-delete', 'mcp-proposal')");
                         });
                 });
 

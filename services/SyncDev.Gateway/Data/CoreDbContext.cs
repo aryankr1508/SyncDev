@@ -102,7 +102,7 @@ public sealed class CoreDbContext : DbContext, IDataProtectionKeyContext
                 {
                     table.HasCheckConstraint(
                         "ck_syncdev_room_events_type",
-                        "event_type IN ('code', 'checkpoint', 'restore', 'run', 'test-run', 'settings', 'role', 'ai-patch')");
+                        "event_type IN ('code', 'checkpoint', 'restore', 'run', 'test-run', 'settings', 'role', 'ai-patch', 'file-save', 'file-delete', 'mcp-proposal')");
                 }
             });
 

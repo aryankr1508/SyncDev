@@ -135,6 +135,42 @@ public sealed class RoomSyncPostgresIntegrationTests : IAsyncLifetime
             $"/api/room-sync?roomId={roomId}&clientId={host.clientId}&clientToken={host.clientToken}");
         Assert.Equal(80, hostState.GetProperty("events").GetArrayLength());
         Assert.Equal(1, hostState.GetProperty("tests").GetArrayLength());
+
+        // 6. Verify ck_syncdev_room_events_type allows file-save, file-delete, and mcp-proposal
+        var saveFileResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "save-file",
+            host.roomId,
+            host.clientId,
+            host.clientToken,
+            path = "src/helper.py",
+            fileContent = "print(1)\n",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, saveFileResp.StatusCode);
+
+        var deleteFileResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "delete-file",
+            host.roomId,
+            host.clientId,
+            host.clientToken,
+            path = "src/helper.py",
+        });
+        Assert.Equal(HttpStatusCode.OK, deleteFileResp.StatusCode);
+
+        db.RoomEvents.Add(new SyncDev.Gateway.Data.Entities.RoomEventEntity
+        {
+            EventId = $"mcp-{Guid.NewGuid():N}",
+            RoomId = roomId,
+            EventType = "mcp-proposal",
+            ActorId = host.clientId,
+            ActorName = "MCP",
+            Revision = "rev-mcp",
+            MetadataJson = "{\"title\":\"MCP edit proposal\"}",
+            CreatedAt = DateTimeOffset.UtcNow,
+        });
+        await db.SaveChangesAsync();
     }
 
     private sealed class PostgresGatewayFactory : WebApplicationFactory<GatewayEntryPoint>

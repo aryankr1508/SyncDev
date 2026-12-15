@@ -4,6 +4,7 @@ using System.Text.Json;
 using Grpc.Core;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using SyncDev.Contracts.Execution.V1;
 using SyncDev.Gateway;
 using SyncDev.Gateway.Data;
+using SyncDev.Gateway.Hubs;
 using Xunit;
 
 namespace SyncDev.UnitTests;
@@ -152,6 +154,159 @@ public sealed class GatewayExecutionAndReplayTests : IClassFixture<GatewayExecut
             $"/api/rooms/{roomId}/replay?clientId=part-1&clientToken=part-tok");
         Assert.Equal(1, replay.GetProperty("checkpointCount").GetInt32());
         Assert.Equal(1, replay.GetProperty("runCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task SignedInUserStillRequiresRoomMembershipAndNonObserverRoleToExecute()
+    {
+        using var client = _factory.CreateClient();
+        var loginResp = await client.PostAsJsonAsync("/api/auth/dev-login", new
+        {
+            email = "exec-auth@syncdev.local",
+            displayName = "Signed In User",
+        });
+        Assert.Equal(HttpStatusCode.OK, loginResp.StatusCode);
+
+        var roomId = $"exec-auth-{Guid.NewGuid():N}"[..20];
+        await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            clientId = "host-exec",
+            clientToken = "host-exec-tok",
+            username = "Host",
+            hostKey = "hk-exec",
+        });
+        await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "join",
+            roomId,
+            clientId = "obs-exec",
+            clientToken = "obs-exec-tok",
+            username = "Observer",
+        });
+        await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "role",
+            roomId,
+            clientId = "host-exec",
+            clientToken = "host-exec-tok",
+            targetClientId = "obs-exec",
+            role = "observer",
+        });
+
+        // Signed-in user without room credentials is rejected.
+        var missingCreds = await client.PostAsJsonAsync("/api/execute", new
+        {
+            roomId,
+            language = "csharp",
+            source = "Console.WriteLine(7);",
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, missingCreds.StatusCode);
+
+        // Signed-in user who is an observer in the room is forbidden.
+        var observerExec = await client.PostAsJsonAsync("/api/execute", new
+        {
+            roomId,
+            clientId = "obs-exec",
+            clientToken = "obs-exec-tok",
+            language = "csharp",
+            source = "Console.WriteLine(7);",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, observerExec.StatusCode);
+
+        // Signed-in user with non-member credentials is rejected.
+        var wrongMember = await client.PostAsJsonAsync("/api/execute", new
+        {
+            roomId,
+            clientId = "stranger",
+            clientToken = "wrong-tok",
+            language = "csharp",
+            source = "Console.WriteLine(7);",
+        });
+        Assert.Equal(HttpStatusCode.Unauthorized, wrongMember.StatusCode);
+    }
+
+    [Fact]
+    public async Task SaveAndDeleteRoomFileBroadcastFilesUpdatedToRoomGroup()
+    {
+        var hub = new RecordingHubContext();
+        await using var factory = new GatewayWithMockExecutionFactory()
+            .WithWebHostBuilder(b => b.ConfigureServices(services =>
+            {
+                services.RemoveAll<IHubContext<RoomHub>>();
+                services.AddSingleton<IHubContext<RoomHub>>(hub);
+            }));
+        using var client = factory.CreateClient();
+
+        var roomId = $"file-bcast-{Guid.NewGuid():N}"[..20];
+        await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "create",
+            roomId,
+            clientId = "host-1",
+            clientToken = "host-tok",
+            username = "Host",
+            hostKey = "hk-1",
+        });
+
+        var saveResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "save-file",
+            roomId,
+            clientId = "host-1",
+            clientToken = "host-tok",
+            path = "src/app.py",
+            fileContent = "print('hi')\n",
+            language = "python",
+        });
+        Assert.Equal(HttpStatusCode.OK, saveResp.StatusCode);
+
+        var deleteResp = await client.PostAsJsonAsync("/api/room-sync", new
+        {
+            action = "delete-file",
+            roomId,
+            clientId = "host-1",
+            clientToken = "host-tok",
+            path = "src/app.py",
+        });
+        Assert.Equal(HttpStatusCode.OK, deleteResp.StatusCode);
+
+        Assert.Equal(2, hub.Messages.Count);
+        Assert.All(hub.Messages, m =>
+        {
+            Assert.Equal($"room:{roomId}", m.GroupName);
+            Assert.Equal("files-updated", m.Method);
+        });
+    }
+
+    private sealed class RecordingHubContext : IHubContext<RoomHub>
+    {
+        public List<(string GroupName, string Method)> Messages { get; } = [];
+        public IHubClients Clients => new RecordingClients(Messages);
+        public IGroupManager Groups => throw new NotSupportedException();
+
+        private sealed class RecordingClients(List<(string GroupName, string Method)> messages) : IHubClients
+        {
+            public IClientProxy All => throw new NotSupportedException();
+            public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => throw new NotSupportedException();
+            public IClientProxy Client(string connectionId) => throw new NotSupportedException();
+            public IClientProxy Clients(IReadOnlyList<string> connectionIds) => throw new NotSupportedException();
+            public IClientProxy Group(string groupName) => new RecordingProxy(messages, groupName);
+            public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => throw new NotSupportedException();
+            public IClientProxy Groups(IReadOnlyList<string> groupNames) => throw new NotSupportedException();
+            public IClientProxy User(string userId) => throw new NotSupportedException();
+            public IClientProxy Users(IReadOnlyList<string> userIds) => throw new NotSupportedException();
+        }
+
+        private sealed class RecordingProxy(List<(string GroupName, string Method)> messages, string groupName) : IClientProxy
+        {
+            public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
+            {
+                messages.Add((groupName, method));
+                return Task.CompletedTask;
+            }
+        }
     }
 
     public sealed class GatewayWithMockExecutionFactory : WebApplicationFactory<GatewayEntryPoint>

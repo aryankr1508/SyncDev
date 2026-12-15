@@ -17,6 +17,10 @@ param postgresConnectionString string
 @description('Kafka/Event Hubs bootstrap server endpoint (SASL/SSL)')
 param kafkaBootstrapServers string
 
+@secure()
+@description('Shared internal JWT signing key (minimum 32 bytes) for service-to-service gRPC auth')
+param internalAuthKey string
+
 resource logAnalytics 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
   name: '${namePrefix}-logs'
   location: location
@@ -58,6 +62,10 @@ resource executionApp 'Microsoft.App/containerApps@2024-03-01' = {
           name: 'syncdev-pg'
           value: postgresConnectionString
         }
+        {
+          name: 'internal-auth-key'
+          value: internalAuthKey
+        }
       ]
     }
     template: {
@@ -71,6 +79,7 @@ resource executionApp 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'ConnectionStrings__syncdev', secretRef: 'syncdev-pg' }
             { name: 'Messaging__Transport', value: 'Kafka' }
             { name: 'Messaging__BootstrapServers', value: kafkaBootstrapServers }
+            { name: 'Services__InternalAuthKey', secretRef: 'internal-auth-key' }
           ]
           resources: {
             cpu: json('0.5')
@@ -102,6 +111,10 @@ resource gatewayApp 'Microsoft.App/containerApps@2024-03-01' = {
           name: 'syncdev-pg'
           value: postgresConnectionString
         }
+        {
+          name: 'internal-auth-key'
+          value: internalAuthKey
+        }
       ]
     }
     template: {
@@ -116,6 +129,7 @@ resource gatewayApp 'Microsoft.App/containerApps@2024-03-01' = {
             { name: 'Messaging__Transport', value: 'Kafka' }
             { name: 'Messaging__BootstrapServers', value: kafkaBootstrapServers }
             { name: 'Services__ExecutionUrl', value: 'https://${executionApp.properties.configuration.ingress.fqdn}' }
+            { name: 'Services__InternalAuthKey', secretRef: 'internal-auth-key' }
           ]
           resources: {
             cpu: json('0.5')

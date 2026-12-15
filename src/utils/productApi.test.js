@@ -81,4 +81,38 @@ describe('Product Core API and Replay/Scorecard UI', () => {
         expect(screen.getByRole('button', { name: 'Sign Off Scorecard' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Share HTML/PDF Report' })).toBeInTheDocument();
     });
+
+    it('sends room credentials with listRoomFiles and getRoomFile', async () => {
+        const { listRoomFiles, getRoomFile } = await import('./productApi');
+        const originalFetch = global.fetch;
+        const calls = [];
+        global.fetch = vi.fn(async (url, init) => {
+            calls.push({ url, body: JSON.parse(init.body) });
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({ ok: true, files: [] }),
+            };
+        });
+
+        try {
+            await listRoomFiles({ roomId: 'r-1', clientId: 'c-1', clientToken: 'tok-1' });
+            await getRoomFile({ roomId: 'r-1', clientId: 'c-1', clientToken: 'tok-1', path: 'main.py' });
+            expect(calls[0].body).toEqual({
+                action: 'list-files',
+                roomId: 'r-1',
+                clientId: 'c-1',
+                clientToken: 'tok-1',
+            });
+            expect(calls[1].body).toEqual({
+                action: 'get-file',
+                roomId: 'r-1',
+                clientId: 'c-1',
+                clientToken: 'tok-1',
+                path: 'main.py',
+            });
+        } finally {
+            global.fetch = originalFetch;
+        }
+    });
 });

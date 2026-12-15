@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Caching.Memory;
 using SyncDev.Domain.Primitives;
 using SyncDev.Gateway.Data;
+using SyncDev.Gateway.Hubs;
 using SyncDev.Gateway.Services;
 using SyncDev.ServiceDefaults;
 
@@ -29,17 +31,20 @@ public sealed class RoomSyncController : ControllerBase
     private readonly RoomSyncService _roomSync;
     private readonly IMemoryCache _createRateCache;
     private readonly ILogger<RoomSyncController> _logger;
+    private readonly IHubContext<RoomHub>? _hubContext;
 
     public RoomSyncController(
         CoreDbContext db,
         RoomSyncService roomSync,
         IMemoryCache createRateCache,
-        ILogger<RoomSyncController> logger)
+        ILogger<RoomSyncController> logger,
+        IHubContext<RoomHub>? hubContext = null)
     {
         _db = db;
         _roomSync = roomSync;
         _createRateCache = createRateCache;
         _logger = logger;
+        _hubContext = hubContext;
     }
 
     [HttpOptions]
@@ -137,6 +142,18 @@ public sealed class RoomSyncController : ControllerBase
         try
         {
             var result = await _roomSync.ExecuteActionAsync(payload, correlationId, cancellationToken);
+            if (_hubContext is not null
+                && (string.Equals(action, "save-file", StringComparison.Ordinal)
+                    || string.Equals(action, "delete-file", StringComparison.Ordinal)))
+            {
+                var normalizedRoomId = RoomPolicies.Normalize(payload.RoomId, SessionLimits.RoomIdMaxLength);
+                if (!string.IsNullOrEmpty(normalizedRoomId))
+                {
+                    await _hubContext.Clients
+                        .Group(RoomHub.GroupName(normalizedRoomId))
+                        .SendAsync("files-updated", new { roomId = normalizedRoomId, action, path = payload.Path }, cancellationToken);
+                }
+            }
             return Ok(result);
         }
         catch (RoomSyncException ex)

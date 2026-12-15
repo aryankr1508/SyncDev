@@ -361,11 +361,11 @@ const postRoomSyncAction = async (payload) =>
         })
     );
 
-export const listRoomFiles = async (roomId) =>
-    postRoomSyncAction({ action: 'list-files', roomId });
+export const listRoomFiles = async ({ roomId, clientId, clientToken }) =>
+    postRoomSyncAction({ action: 'list-files', roomId, clientId, clientToken });
 
-export const getRoomFile = async (roomId, path) =>
-    postRoomSyncAction({ action: 'get-file', roomId, path });
+export const getRoomFile = async ({ roomId, clientId, clientToken, path }) =>
+    postRoomSyncAction({ action: 'get-file', roomId, clientId, clientToken, path });
 
 export const saveRoomFile = async ({ roomId, clientId, clientToken, path, fileContent, language }) =>
     postRoomSyncAction({

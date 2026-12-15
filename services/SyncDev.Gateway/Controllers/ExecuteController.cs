@@ -58,32 +58,29 @@ public sealed class ExecuteController : ControllerBase
         Response.Headers.CacheControl = "no-store";
 
         var normalizedRoomId = RoomPolicies.Normalize(request?.RoomId, SessionLimits.RoomIdMaxLength);
-        if (User.Identity?.IsAuthenticated != true)
+        if (string.IsNullOrWhiteSpace(normalizedRoomId)
+            || string.IsNullOrWhiteSpace(request?.ClientId)
+            || string.IsNullOrWhiteSpace(request?.ClientToken))
         {
-            if (string.IsNullOrWhiteSpace(normalizedRoomId)
-                || string.IsNullOrWhiteSpace(request?.ClientId)
-                || string.IsNullOrWhiteSpace(request?.ClientToken))
-            {
-                return Unauthorized(new { message = "Room credentials or workspace sign-in required to execute code." });
-            }
+            return Unauthorized(new { message = "Room credentials are required to execute code." });
+        }
 
-            try
-            {
-                var (_, client) = await _roomSync.AuthenticateRoomMemberAsync(
-                    normalizedRoomId,
-                    request.ClientId.Trim(),
-                    request.ClientToken.Trim(),
-                    cancellationToken);
+        try
+        {
+            var (_, client) = await _roomSync.AuthenticateRoomMemberAsync(
+                normalizedRoomId,
+                request.ClientId.Trim(),
+                request.ClientToken.Trim(),
+                cancellationToken);
 
-                if (string.Equals(client.Role, RoomRole.Observer.ToProtocolString(), StringComparison.Ordinal))
-                {
-                    return StatusCode(StatusCodes.Status403Forbidden, new { message = "Observers cannot execute code." });
-                }
-            }
-            catch (RoomSyncException ex)
+            if (string.Equals(client.Role, RoomRole.Observer.ToProtocolString(), StringComparison.Ordinal))
             {
-                return StatusCode(ex.StatusCode, new { message = ex.Message });
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Observers cannot execute code." });
             }
+        }
+        catch (RoomSyncException ex)
+        {
+            return StatusCode(ex.StatusCode, new { message = ex.Message });
         }
 
         var language = (request?.Language ?? string.Empty).Trim().ToLowerInvariant();

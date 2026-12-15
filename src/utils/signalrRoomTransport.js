@@ -83,6 +83,10 @@ export class SignalRRoomTransport {
             this.notify('copilot-update', payload);
         });
 
+        this.connection.on('files-updated', (payload) => {
+            this.notify('files-updated', payload);
+        });
+
         this.connection.onreconnecting((error) => {
             this.connected = false;
             this.notify('connect_error', error || new Error('Reconnecting...'));
