@@ -117,7 +117,9 @@ public sealed class Phase8McpAndIntegrationsTests
             .Options;
         await using var db = new IntelligenceDbContext(opts);
         var cfg = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>()).Build();
-        var ssrf = new SsrfUrlGuard(cfg);
+        // Resolve with a fixed public address: real DNS made this test flaky (on hosted CI runners api.github.com
+        // can resolve to an internal address, which the guard rightly blocks).
+        var ssrf = new SsrfUrlGuard(cfg, dnsResolver: (_, _) => Task.FromResult(new[] { IPAddress.Parse("140.82.112.6") }));
         using var httpFactory = new StubHttpClientFactory(new StubHttpMessageHandler(HttpStatusCode.OK));
         var client = new McpClientService(db, ssrf, httpFactory, TimeProvider.System);
 
