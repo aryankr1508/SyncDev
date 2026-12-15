@@ -159,10 +159,14 @@ public sealed partial class PistonExecutionRunner : IExecutionRunner
             if (!response.IsSuccessStatusCode)
             {
                 LogPistonRejected(_logger, (int)response.StatusCode, language, null);
+                var detail = await TryReadErrorMessageAsync(response, timeoutCts.Token);
+                var message = string.IsNullOrWhiteSpace(detail)
+                    ? $"Isolated sandbox returned {(int)response.StatusCode}."
+                    : $"Isolated sandbox returned {(int)response.StatusCode}: {detail}";
                 return new ExecutionRunOutput(
                     "error",
                     string.Empty,
-                    $"Isolated sandbox returned {(int)response.StatusCode}.",
+                    message,
                     1,
                     durationMs,
                     "piston");
@@ -264,6 +268,36 @@ public sealed partial class PistonExecutionRunner : IExecutionRunner
         return value.Length <= SessionLimits.ExecutionOutputMaxLength
             ? value
             : value[..SessionLimits.ExecutionOutputMaxLength];
+    }
+
+    private static async Task<string?> TryReadErrorMessageAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var raw = await response.Content.ReadAsStringAsync(cancellationToken);
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return null;
+            }
+
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("message", out var msg)
+                && msg.ValueKind == JsonValueKind.String)
+            {
+                var text = msg.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    return text.Length <= 200 ? text : text[..200];
+                }
+            }
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Ignore malformed or unreadable error bodies from the sandbox.
+        }
+
+        return null;
     }
 
     [GeneratedRegex(@"\bpublic\s+(?:(?:abstract|final|sealed|strictfp)\s+)*class\s+([A-Za-z_$][\w$]*)", RegexOptions.CultureInvariant)]

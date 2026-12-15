@@ -80,9 +80,11 @@ services:
     restart: unless-stopped
     privileged: true
     environment:
-      # 10s default compile limit is too short for the .NET toolchain; run limits stay at defaults.
+      # 10s compile and 3s run defaults are too short for C# compilation and up to 10s custom runs.
       PISTON_COMPILE_TIMEOUT: "30000"
       PISTON_COMPILE_CPU_TIME: "30000"
+      PISTON_RUN_TIMEOUT: "10000"
+      PISTON_RUN_CPU_TIME: "10000"
     volumes:
       - piston_packages:/piston/packages
     networks:
