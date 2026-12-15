@@ -71,6 +71,8 @@ export default defineConfig(({ mode }) => {
             globals: true,
             setupFiles: './src/setupTests.js',
             include: ['src/**/*.test.js'],
+            // jsdom renders of the editor/replay screens can exceed the 5 s default while a build or Aspire is running.
+            testTimeout: 20000,
         },
     };
 });

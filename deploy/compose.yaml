@@ -208,6 +208,10 @@ services:
       Messaging__BootstrapServers: redpanda:9092
       AI__OllamaUrl: http://ollama:11434
       AI__AllowlistedLocalHosts__0: ollama
+      # Chat model for the built-in local route; pulled automatically in the background on first start.
+      # Set OLLAMA_CHAT_MODEL=qwen2.5-coder:1.5b in deploy/.env on small VMs.
+      AI__OllamaChatModel: ${OLLAMA_CHAT_MODEL:-qwen2.5-coder:7b}
+      AI__OllamaAutoPullModels__0: ${OLLAMA_CHAT_MODEL:-qwen2.5-coder:7b}
       Services__InternalAuthKey: ${SERVICES_INTERNAL_AUTH_KEY:?SERVICES_INTERNAL_AUTH_KEY must be set in deploy/.env}
       Kestrel__Endpoints__Http__Url: http://+:8080
       Kestrel__Endpoints__Http__Protocols: Http1

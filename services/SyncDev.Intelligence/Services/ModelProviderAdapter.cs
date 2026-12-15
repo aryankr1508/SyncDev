@@ -1,4 +1,5 @@
 using System.ClientModel;
+using System.ClientModel.Primitives;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
@@ -152,7 +153,14 @@ public sealed partial class DefaultProviderAdapter : IProviderAdapter
         }
 
         var credential = new ApiKeyCredential(string.IsNullOrWhiteSpace(target.ApiKey) ? "no-key" : target.ApiKey);
-        var options = new OpenAIClientOptions { Endpoint = new Uri(target.BaseUrl) };
+        var options = new OpenAIClientOptions
+        {
+            Endpoint = new Uri(target.BaseUrl),
+            // The router enforces the per-provider time budget with a cancellation token; keep the SDK's own network
+            // timeout above it and retry at most once, so a rate-limited provider fails over quickly.
+            NetworkTimeout = TimeSpan.FromMinutes(5),
+            RetryPolicy = new ClientRetryPolicy(maxRetries: 1),
+        };
         var openAi = new OpenAIClient(credential, options);
         return openAi.GetChatClient(target.ModelId).AsIChatClient();
     }

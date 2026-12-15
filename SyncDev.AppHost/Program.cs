@@ -95,7 +95,20 @@ else
     intelligence.WithEnvironment("AI__OllamaUrl", ollama.GetEndpoint("http"))
         .WithEnvironment("AI__AllowlistedLocalHosts__0", "localhost")
         .WithEnvironment("AI__AllowlistedLocalHosts__1", "ollama")
+        // A fresh Ollama container has no models; Intelligence pulls these in the background so the local fallback works.
+        // Set AppHost:PullLargeModels=false on low-RAM machines to use the 1.5B model for chat as well.
+        .WithEnvironment("AI__OllamaAutoPullModels__0", "qwen2.5-coder:1.5b")
         .WaitFor(ollama);
+
+    var pullLargeModels = !string.Equals(builder.Configuration["AppHost:PullLargeModels"], "false", StringComparison.OrdinalIgnoreCase);
+    if (pullLargeModels)
+    {
+        intelligence.WithEnvironment("AI__OllamaAutoPullModels__1", "qwen2.5-coder:7b");
+    }
+    else
+    {
+        intelligence.WithEnvironment("AI__OllamaChatModel", "qwen2.5-coder:1.5b");
+    }
     knowledge.WithEnvironment("AI__OllamaUrl", ollama.GetEndpoint("http"))
         .WaitFor(ollama);
 }

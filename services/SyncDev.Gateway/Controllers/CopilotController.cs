@@ -31,6 +31,7 @@ public sealed partial class CopilotController : ControllerBase
     private readonly IHubContext<RoomHub> _hubContext;
     private readonly RoomConnectionTracker _tracker;
     private readonly ILogger<CopilotController> _logger;
+    private readonly TimeSpan _llmDeadline;
 
     public CopilotController(
         RoomSyncService roomSync,
@@ -40,7 +41,8 @@ public sealed partial class CopilotController : ControllerBase
         ExecutionGrpc.ExecutionGrpcClient execution,
         IHubContext<RoomHub> hubContext,
         RoomConnectionTracker tracker,
-        ILogger<CopilotController> logger)
+        ILogger<CopilotController> logger,
+        IConfiguration configuration)
     {
         _roomSync = roomSync;
         _workspaceContext = workspaceContext;
@@ -50,7 +52,11 @@ public sealed partial class CopilotController : ControllerBase
         _hubContext = hubContext;
         _tracker = tracker;
         _logger = logger;
+        _llmDeadline = TimeSpan.FromSeconds(Math.Clamp(configuration.GetValue("AI:ChatDeadlineSeconds", 120), 15, 600));
     }
+
+    /// <summary>Absolute gRPC deadline for calls that wait on an LLM (the shared HttpClient policy no longer bounds them).</summary>
+    private DateTime LlmDeadline() => DateTime.UtcNow.Add(_llmDeadline);
 
     public sealed record CopilotChatPostRequest(
         string ClientId,
@@ -235,6 +241,7 @@ public sealed partial class CopilotController : ControllerBase
                     DocsRequested = docsRequested,
                     DocsContext = docsContextJson,
                 },
+                deadline: LlmDeadline(),
                 cancellationToken: cancellationToken);
 
             var content = new StringBuilder();
@@ -344,6 +351,7 @@ public sealed partial class CopilotController : ControllerBase
                     Prompt = request.Prompt ?? string.Empty,
                     Stderr = request.Stderr ?? string.Empty,
                 },
+                deadline: LlmDeadline(),
                 cancellationToken: cancellationToken);
 
             return Ok(new
@@ -969,6 +977,11 @@ public sealed partial class CopilotController : ControllerBase
         Grpc.Core.StatusCode.PermissionDenied => StatusCode(StatusCodes.Status403Forbidden, new { message = ex.Status.Detail }),
         Grpc.Core.StatusCode.ResourceExhausted => StatusCode(StatusCodes.Status429TooManyRequests, new { message = ex.Status.Detail }),
         Grpc.Core.StatusCode.FailedPrecondition or Grpc.Core.StatusCode.InvalidArgument => BadRequest(new { message = ex.Status.Detail }),
+        Grpc.Core.StatusCode.DeadlineExceeded => StatusCode(StatusCodes.Status504GatewayTimeout, new
+        {
+            message = "The AI model took too long to answer. Please try again.",
+            correlationId = HttpContext.TraceIdentifier,
+        }),
         _ => StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "SyncDev Intelligence service is temporarily unavailable." }),
     };
 

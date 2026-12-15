@@ -18,7 +18,8 @@ builder.Services.AddSingleton<ApiKeyProtector>();
 builder.Services.AddSingleton<SsrfUrlGuard>();
 builder.Services.AddHttpClient("ai-provider", client =>
     {
-        client.Timeout = TimeSpan.FromSeconds(45);
+        // Provider completions (Anthropic path) can take a while; the router also enforces a per-provider budget.
+        client.Timeout = TimeSpan.FromSeconds(130);
     })
     .ConfigurePrimaryHttpMessageHandler(sp =>
         sp.GetRequiredService<SsrfUrlGuard>().CreateSafeSocketsHttpHandler());
@@ -48,6 +49,9 @@ builder.Services.AddScoped<IAiRunWorkflow, TutorWorkflow>();
 builder.Services.AddScoped<IAiRunWorkflow, IncidentWriterWorkflow>();
 builder.Services.AddScoped<IAiRunWorkflow, ProblemGeneratorWorkflow>();
 builder.Services.AddHostedService<AiRunWorker>();
+// Model downloads are long streaming responses: no overall HttpClient timeout (headers still arrive quickly).
+builder.Services.AddHttpClient(OllamaBootstrapHostedService.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan);
+builder.Services.AddHostedService<OllamaBootstrapHostedService>();
 
 builder.Services.AddDbContext<IntelligenceDbContext>((sp, options) =>
 {

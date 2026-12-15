@@ -1,4 +1,6 @@
+using System.ClientModel;
 using System.Diagnostics;
+using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
 using SyncDev.Intelligence.Data;
 using SyncDev.Intelligence.Data.Entities;
@@ -156,12 +158,16 @@ public sealed partial class ModelRouterService
         var defaultOllamaUrl = _configuration["AI:OllamaUrl"];
         if (!string.IsNullOrWhiteSpace(defaultOllamaUrl))
         {
+            // Lets low-RAM machines run a smaller chat model than the 7B default (see AppHost:PullLargeModels).
+            var ollamaModel = taskRoute != "completion" && !string.IsNullOrWhiteSpace(_configuration["AI:OllamaChatModel"])
+                ? _configuration["AI:OllamaChatModel"]!.Trim()
+                : DefaultModelFor("ollama", taskRoute);
             targets.Add(new ProviderTarget(
                 "builtin-ollama",
                 "ollama",
                 defaultOllamaUrl,
                 string.Empty,
-                DefaultModelFor("ollama", taskRoute),
+                ollamaModel,
                 true));
         }
 
@@ -172,9 +178,12 @@ public sealed partial class ModelRouterService
                 throw new InvalidOperationException("Local-models-only policy is active, and no local Ollama provider is available.");
             }
 
-            throw new InvalidOperationException("No AI provider route is configured for this workspace.");
+            throw new InvalidOperationException(
+                "No AI provider is configured. Add one in Model Hub, or set NVIDIA_API_KEY in .env.local and restart.");
         }
 
+        var providerTimeout = TimeSpan.FromSeconds(Math.Clamp(_configuration.GetValue("AI:ProviderTimeoutSeconds", 60), 5, 300));
+        var failures = new List<string>();
         Exception? lastError = null;
         foreach (var target in targets)
         {
@@ -184,58 +193,117 @@ public sealed partial class ModelRouterService
             activity?.SetTag("syncdev.room_id", roomId);
             activity?.SetTag("syncdev.ai.prompt_version", promptVersion);
 
+            ModelCompletionResult completion;
             try
             {
-                var completion = await _adapter.CompleteAsync(target, systemPrompt, userPrompt, cancellationToken);
-                activity?.SetTag("gen_ai.usage.input_tokens", completion.PromptTokens);
-                activity?.SetTag("gen_ai.usage.output_tokens", completion.CompletionTokens);
-
-                var aiRunId = Guid.NewGuid();
-                _db.AiRuns.Add(new AiRunEntity
-                {
-                    AiRunId = aiRunId,
-                    RoomId = roomId,
-                    WorkspaceId = effectiveWorkspace,
-                    Workflow = workflow,
-                    CallerRole = callerRole,
-                    ModelUsed = $"{completion.ProviderType}/{completion.ModelUsed}",
-                    PromptVersion = promptVersion,
-                    Status = "completed",
-                    PromptTokens = completion.PromptTokens,
-                    CompletionTokens = completion.CompletionTokens,
-                    CreatedAt = now,
-                    CompletedAt = _timeProvider.GetUtcNow(),
-                });
-
-                _db.UsageLedger.Add(new UsageLedgerEntity
-                {
-                    UsageId = Guid.NewGuid(),
-                    WorkspaceId = effectiveWorkspace,
-                    RoomId = roomId,
-                    AiRunId = aiRunId,
-                    ProviderType = completion.ProviderType,
-                    ModelId = completion.ModelUsed,
-                    PromptTokens = completion.PromptTokens,
-                    CompletionTokens = completion.CompletionTokens,
-                    EstimatedUsd = EstimateUsd(completion.ProviderType, completion.PromptTokens, completion.CompletionTokens),
-                    CreatedAt = _timeProvider.GetUtcNow(),
-                });
-
-                await _db.SaveChangesAsync(cancellationToken);
-                return (completion, aiRunId);
+                // Each provider gets its own time budget so one slow or hung provider cannot starve the fallbacks.
+                using var providerCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                providerCts.CancelAfter(providerTimeout);
+                completion = await _adapter.CompleteAsync(target, systemPrompt, userPrompt, providerCts.Token);
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
+                // The caller did not cancel, so a cancellation here is the provider timeout: treat it like any
+                // other provider failure and fall through to the next route.
                 lastError = ex;
-                activity?.SetStatus(ActivityStatusCode.Error, ex.GetType().Name);
-                LogRouteFailed(_logger, target.ProviderType, target.ModelId, ex.GetType().Name);
+                var reason = ClassifyFailure(ex);
+                failures.Add($"{DescribeTarget(target)} {reason}");
+                activity?.SetStatus(ActivityStatusCode.Error, reason);
+                LogRouteFailed(_logger, target.ProviderType, target.ModelId, reason);
+                continue;
             }
+
+            activity?.SetTag("gen_ai.usage.input_tokens", completion.PromptTokens);
+            activity?.SetTag("gen_ai.usage.output_tokens", completion.CompletionTokens);
+
+            var aiRunId = Guid.NewGuid();
+            _db.AiRuns.Add(new AiRunEntity
+            {
+                AiRunId = aiRunId,
+                RoomId = roomId,
+                WorkspaceId = effectiveWorkspace,
+                Workflow = workflow,
+                CallerRole = callerRole,
+                ModelUsed = $"{completion.ProviderType}/{completion.ModelUsed}",
+                PromptVersion = promptVersion,
+                Status = "completed",
+                PromptTokens = completion.PromptTokens,
+                CompletionTokens = completion.CompletionTokens,
+                CreatedAt = now,
+                CompletedAt = _timeProvider.GetUtcNow(),
+            });
+
+            _db.UsageLedger.Add(new UsageLedgerEntity
+            {
+                UsageId = Guid.NewGuid(),
+                WorkspaceId = effectiveWorkspace,
+                RoomId = roomId,
+                AiRunId = aiRunId,
+                ProviderType = completion.ProviderType,
+                ModelId = completion.ModelUsed,
+                PromptTokens = completion.PromptTokens,
+                CompletionTokens = completion.CompletionTokens,
+                EstimatedUsd = EstimateUsd(completion.ProviderType, completion.PromptTokens, completion.CompletionTokens),
+                CreatedAt = _timeProvider.GetUtcNow(),
+            });
+
+            await _db.SaveChangesAsync(cancellationToken);
+            return (completion, aiRunId);
         }
 
         throw new InvalidOperationException(
-            $"All configured AI routes failed ({lastError?.GetType().Name ?? "Unknown"}).",
+            $"AI providers unavailable: {string.Join("; ", failures)}.",
             lastError);
     }
+
+    /// <summary>Human-readable, secret-free label for a provider target (never includes URLs or keys).</summary>
+    internal static string DescribeTarget(ProviderTarget target) => target.ProviderConnectionId switch
+    {
+        "builtin-cloud-fallback" => $"cloud fallback ({target.ModelId})",
+        "builtin-ollama" => $"local Ollama ({target.ModelId})",
+        _ => $"{target.ProviderType} ({target.ModelId})",
+    };
+
+    /// <summary>Maps a provider exception to a short reason the user can act on. Exception text is never echoed.</summary>
+    internal static string ClassifyFailure(Exception exception)
+    {
+        for (var e = exception; e is not null; e = e.InnerException)
+        {
+            switch (e)
+            {
+                case ClientResultException clientResult when FromHttpStatus(clientResult.Status) is { } byStatus:
+                    return byStatus;
+                case HttpRequestException { StatusCode: { } statusCode } when FromHttpStatus((int)statusCode) is { } byHttp:
+                    return byHttp;
+                case SocketException:
+                    return "is unreachable";
+                case TimeoutException:
+                    return "timed out";
+            }
+        }
+
+        if (exception is OperationCanceledException)
+        {
+            return "timed out";
+        }
+
+        if (exception.Message.Contains("not found", StringComparison.OrdinalIgnoreCase))
+        {
+            return "model not found (has it been pulled?)";
+        }
+
+        return exception is HttpRequestException ? "is unreachable" : "failed";
+    }
+
+    private static string? FromHttpStatus(int status) => status switch
+    {
+        429 => "is rate limited",
+        401 or 403 => "rejected the API key",
+        404 => "model not found",
+        >= 500 => "has a server error",
+        >= 400 => $"rejected the request (HTTP {status})",
+        _ => null,
+    };
 
     public static string DefaultModelFor(string providerType, string taskRoute)
     {
@@ -263,6 +331,6 @@ public sealed partial class ModelRouterService
     [LoggerMessage(
         EventId = 5102,
         Level = LogLevel.Warning,
-        Message = "AI route {ProviderType}/{ModelId} failed ({ExceptionType}); trying fallback if available.")]
-    private static partial void LogRouteFailed(ILogger logger, string providerType, string modelId, string exceptionType);
+        Message = "AI route {ProviderType}/{ModelId} failed ({Reason}); trying fallback if available.")]
+    private static partial void LogRouteFailed(ILogger logger, string providerType, string modelId, string reason);
 }
