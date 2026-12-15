@@ -134,6 +134,25 @@ public sealed partial class ModelRouterService
             }
         }
 
+        if (!localOnly)
+        {
+            var fallbackKey = _configuration["AI:FallbackApiKey"];
+            var fallbackBaseUrl = _configuration["AI:FallbackBaseUrl"];
+            var fallbackModel = _configuration["AI:FallbackModel"];
+            if (!string.IsNullOrWhiteSpace(fallbackKey)
+                && !string.IsNullOrWhiteSpace(fallbackBaseUrl)
+                && !string.IsNullOrWhiteSpace(fallbackModel))
+            {
+                targets.Add(new ProviderTarget(
+                    "builtin-cloud-fallback",
+                    _configuration["AI:FallbackProviderType"] ?? "openai",
+                    fallbackBaseUrl,
+                    fallbackKey,
+                    fallbackModel,
+                    false));
+            }
+        }
+
         var defaultOllamaUrl = _configuration["AI:OllamaUrl"];
         if (!string.IsNullOrWhiteSpace(defaultOllamaUrl))
         {

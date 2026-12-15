@@ -100,4 +100,49 @@ else
         .WaitFor(ollama);
 }
 
+var nvidiaApiKey = Environment.GetEnvironmentVariable("NVIDIA_API_KEY") ?? ReadEnvLocalValue("NVIDIA_API_KEY");
+if (!string.IsNullOrWhiteSpace(nvidiaApiKey))
+{
+    intelligence
+        .WithEnvironment("AI__FallbackProviderType", "openai")
+        .WithEnvironment("AI__FallbackBaseUrl", "https://integrate.api.nvidia.com/v1")
+        .WithEnvironment("AI__FallbackModel", "qwen/qwen4-35b-a3b")
+        .WithEnvironment("AI__FallbackApiKey", nvidiaApiKey);
+}
+
 builder.Build().Run();
+
+static string? ReadEnvLocalValue(string key)
+{
+    var candidates = new[]
+    {
+        Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".env.local"),
+        Path.Combine(Directory.GetCurrentDirectory(), ".env.local"),
+        Path.Combine(Directory.GetCurrentDirectory(), "..", ".env.local"),
+    };
+
+    foreach (var path in candidates)
+    {
+        if (!File.Exists(path))
+        {
+            continue;
+        }
+
+        foreach (var line in File.ReadLines(path))
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith('#') || !trimmed.StartsWith($"{key}=", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var value = trimmed[(key.Length + 1)..].Trim().Trim('"');
+            if (!string.IsNullOrWhiteSpace(value))
+            {
+                return value;
+            }
+        }
+    }
+
+    return null;
+}
